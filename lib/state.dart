@@ -1,0 +1,166 @@
+import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'ai.dart';
+import 'chat_agent.dart';
+import 'language.dart';
+import 'models.dart';
+import 'store.dart';
+
+final storeProvider = Provider((ref) => JournalStore());
+final dioProvider = Provider((ref) {
+  final dio = createDio();
+  ref.onDispose(() => dio.close(force: true));
+  return dio;
+});
+final apiProvider = Provider((ref) => AiApi(ref.watch(dioProvider)));
+final configProvider = FutureProvider((ref) => ref.watch(storeProvider).readConfig());
+final journalProvider = FutureProvider((ref) => ref.watch(storeProvider).readJournal());
+final packsProvider = FutureProvider((ref) => ref.watch(storeProvider).installedPacks());
+final onboardingProvider = FutureProvider((ref) async =>
+    await ref.watch(storeProvider).setting('onboardingComplete') == '1');
+final threadProvider = StateProvider<String>((ref) => legacyThread);
+final languageProvider = FutureProvider<AppLanguage>((ref) async {
+  try {
+    final saved = await ref.watch(storeProvider).setting('language');
+    return AppLanguage.values.firstWhere((language) => language.name == saved,
+      orElse: () => AppLanguage.simplified);
+  } catch (_) {
+    return AppLanguage.simplified;
+  }
+});
+
+class ChatStatus {
+  const ChatStatus({this.busy = false, this.text = '', this.error, this.thread});
+  final bool busy;
+  final String text;
+  final String? error;
+  final String? thread;
+}
+
+final chatProvider = NotifierProvider<ChatController, ChatStatus>(ChatController.new);
+
+class ChatController extends Notifier<ChatStatus> {
+  CancelToken? _cancel;
+
+  @override
+  ChatStatus build() {
+    ref.onDispose(() => _cancel?.cancel());
+    return const ChatStatus();
+  }
+
+  void stop() {
+    _cancel?.cancel();
+  }
+
+  Future<void> send(String text, AiConfig config, {required String thread, String? imageDataUrl}) async {
+    final input = text.trim();
+    if (state.busy || (input.isEmpty && imageDataUrl == null)) return;
+    state = ChatStatus(busy: true, thread: thread);
+    final token = CancelToken();
+    _cancel = token;
+    final store = ref.read(storeProvider);
+    try {
+      final journal = await store.readJournal();
+      final loggedInput = imageDataUrl == null ? input : [if (input.isNotEmpty) input, '［已发送照片］'].join('\n');
+      await store.addMessage(Message(newId(), 'user', loggedInput, thread: thread));
+      ref.invalidate(journalProvider);
+      final now = DateTime.now();
+      final day = dayKey(now);
+      final reply = await runAgentTurn(
+        api: ref.read(apiProvider), store: store, journal: journal, config: config,
+        thread: thread, day: day, text: input, imageDataUrl: imageDataUrl, token: token,
+        replyLanguage: (ref.read(languageProvider).valueOrNull ?? AppLanguage.simplified).promptName,
+        onText: (delta) {
+        if (!token.isCancelled) state = ChatStatus(busy: true, text: delta, thread: thread);
+      });
+      if (token.isCancelled) return;
+      final drafts = <Entry>[];
+      for (final call in reply.drafts) {
+        try {
+          drafts.add(await _draftFromCall(store, call));
+        } on FormatException {
+          // One malformed proposal should not hide another complete proposal.
+        }
+      }
+      if (token.isCancelled) return;
+      final replyText = reply.text.trim();
+      final dropped = reply.rejected || reply.drafts.length > drafts.length;
+      if (drafts.isEmpty && reply.settingsDrafts.isEmpty) {
+        await store.addMessage(Message(newId(), 'assistant', [
+          if (replyText.isNotEmpty) replyText,
+          if (dropped) '生成的记录字段不完整，请补充信息，或使用手动记录。',
+        ].join('\n\n'), thread: thread));
+      } else {
+        for (final draft in reply.settingsDrafts) {
+          await store.addMessage(Message(newId(), 'assistant', drafts.isEmpty ? replyText : '',
+            settingsDraft: draft, thread: thread));
+        }
+        for (var index = 0; index < drafts.length; index++) {
+          await store.addMessage(Message(newId(), 'assistant',
+            index == 0
+                ? [if (replyText.isNotEmpty) replyText, if (dropped) '部分记录需补充信息后重试。'].join('\n\n')
+                : '',
+            draft: drafts[index],
+            thread: thread,
+          ));
+        }
+      }
+      state = const ChatStatus();
+    } catch (error) {
+      final message = imageDataUrl != null && error is DioException && const {400, 415, 422}.contains(error.response?.statusCode)
+          ? '模型拒绝了照片请求。请在设置中选择支持看图的模型。'
+          : apiError(error);
+      state = token.isCancelled ? const ChatStatus() : ChatStatus(error: message, thread: thread);
+    } finally {
+      _cancel = null;
+      if (state.busy) state = const ChatStatus();
+      ref.invalidate(journalProvider);
+    }
+  }
+
+  Future<void> sample(String thread) async {
+    final store = ref.read(storeProvider);
+    final entry = Entry.fromJson({
+      'id': newId(), 'kind': 'meal', 'day': dayKey(DateTime.now()),
+      'data': {
+        'meal': 'breakfast',
+        'foods': [
+          {'name': '燕麦', 'portion': '30 g', 'kcal': 114, 'protein': 4, 'carbs': 20, 'fat': 2,
+            'source': '示例估算', 'estimated': true},
+          {'name': '脱脂牛奶', 'portion': '250 ml', 'kcal': 85, 'protein': 8, 'carbs': 12, 'fat': 0,
+            'source': '示例估算', 'estimated': true},
+        ],
+      },
+    });
+    await store.addMessage(Message(newId(), 'assistant', '这是一条离线演示。确认后会保存到当天的记录。',
+        draft: entry, thread: thread));
+    ref.invalidate(journalProvider);
+  }
+}
+
+Future<Entry> _draftFromCall(JournalStore store, Map<String, dynamic> call) async {
+  final data = Map<String, dynamic>.of(call);
+  if (call['kind'] == 'meal' && call['foods'] is List) {
+    final foods = call['foods'] as List;
+    if (foods.length > 30) throw const FormatException('食物条目过多');
+    data['foods'] = await Future.wait(foods.map((raw) async {
+      final food = object(raw);
+      final matchedName = food['usdaName'];
+      final grams = food['grams'];
+      final exact = matchedName is String && grams is num && grams.isFinite && grams > 0 && grams <= 5000
+          ? await store.findFood(matchedName)
+          : null;
+      return {
+        ...food,
+        if (exact != null && grams is num)
+          for (final key in ['kcal', 'protein', 'carbs', 'fat'])
+            key: exact[key] is num ? (exact[key] as num) * grams / 100 : null,
+        'source': exact == null ? 'AI 估算' : '${exact['source']} · AI 匹配',
+        // The assistant's portion and food match still need confirmation.
+        'estimated': true,
+      };
+    }));
+  }
+  return Entry.fromJson({'id': newId(), 'kind': call['kind'], 'day': call['day'], 'data': data});
+}

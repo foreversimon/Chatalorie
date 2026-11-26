@@ -1,0 +1,277 @@
+import 'dart:convert';
+
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:path/path.dart' as path;
+import 'package:path_provider/path_provider.dart';
+import 'package:sqflite/sqflite.dart';
+
+import 'models.dart';
+import 'nutrition.dart';
+
+class JournalStore {
+  final _secrets = const FlutterSecureStorage();
+  late final Future<Database> database = _open();
+
+  Future<Database> _open() async {
+    final dir = await getApplicationSupportDirectory();
+    return openDatabase(path.join(dir.path, 'chatalorie.sqlite'), version: 1, onCreate: (db, _) async {
+      await db.execute('CREATE TABLE entries (id TEXT PRIMARY KEY, day TEXT NOT NULL, json TEXT NOT NULL)');
+      await db.execute('CREATE INDEX entries_day ON entries (day)');
+      await db.execute('CREATE TABLE messages (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE, json TEXT NOT NULL)');
+      await db.execute('CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+      await db.execute('CREATE TABLE pack_items (pack TEXT NOT NULL, name TEXT NOT NULL, json TEXT NOT NULL)');
+      await db.execute('CREATE INDEX pack_names ON pack_items (pack, name COLLATE NOCASE)');
+    });
+  }
+
+  Future<String?> setting(String key) async {
+    final rows = await (await database).query('settings', where: 'key = ?', whereArgs: [key]);
+    return rows.isEmpty ? null : rows.first['value'] as String;
+  }
+
+  Future<void> setSetting(String key, String value) async {
+    await (await database).insert('settings', {'key': key, 'value': value},
+        conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<void> saveNutrition(NutritionProfile profile) async =>
+      (await database).transaction((tx) => _saveNutrition(tx, profile));
+
+  Future<void> _saveNutrition(Transaction tx, NutritionProfile profile) async {
+      final rows = await tx.query('settings', where: 'key IN (?, ?)', whereArgs: ['nutrition', 'intakePlans']);
+      final settings = {for (final row in rows) row['key']: row['value'] as String};
+      final previous = settings['nutrition'];
+      if (previous != null && !settings.containsKey('intakePlans')) {
+        final plans = IntakePlans.fromLegacy(NutritionProfile.fromJson(object(jsonDecode(previous))));
+        await tx.insert('settings', {'key': 'intakePlans', 'value': jsonEncode(plans.toJson())});
+      }
+      await tx.insert('settings', {'key': 'nutrition', 'value': jsonEncode(profile.toJson())},
+        conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<void> confirmSettingsDraft(String messageId) async {
+    await (await database).transaction((tx) async {
+      final messages = await tx.query('messages', where: 'id = ?', whereArgs: [messageId]);
+      if (messages.isEmpty) return;
+      final message = _message(messages.single);
+      final draft = message.settingsDraft;
+      if (message.confirmed || message.role != 'assistant' || draft == null) return;
+      final rows = await tx.query('settings', where: 'key IN (?, ?)', whereArgs: ['nutrition', 'intakePlans']);
+      final settings = {for (final row in rows) row['key']: row['value'] as String};
+      final profile = settings['nutrition'] == null ? null :
+        NutritionProfile.fromJson(object(jsonDecode(settings['nutrition']!)));
+      final plans = settings['intakePlans'] == null ? IntakePlans.fromLegacy(profile) :
+        IntakePlans.fromJson(object(jsonDecode(settings['intakePlans']!)));
+      final current = draft.kind == 'profile' ? profile?.toJson() : plans.toJson();
+      if (jsonEncode(current) != jsonEncode(draft.before)) {
+        throw const FormatException('资料已变更，请在对话中重新生成草稿');
+      }
+      if (draft.kind == 'profile') {
+        await _saveNutrition(tx, draft.profile);
+      } else {
+        await tx.insert('settings', {'key': 'intakePlans', 'value': jsonEncode(draft.plans.toJson())},
+          conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+      await tx.update('messages', {'json': jsonEncode(
+        Message(message.id, message.role, message.text, settingsDraft: draft, confirmed: true, thread: message.thread).toJson(),
+      )}, where: 'id = ?', whereArgs: [messageId]);
+    });
+  }
+
+  Future<void> updateIntakePlans(IntakePlans Function(IntakePlans) update) async {
+    await (await database).transaction((tx) async {
+      final rows = await tx.query('settings', where: 'key IN (?, ?)', whereArgs: ['nutrition', 'intakePlans']);
+      final settings = {for (final row in rows) row['key']: row['value'] as String};
+      final current = settings['intakePlans'];
+      final nutrition = settings['nutrition'];
+      final plans = current == null
+          ? IntakePlans.fromLegacy(nutrition == null ? null : NutritionProfile.fromJson(object(jsonDecode(nutrition))))
+          : IntakePlans.fromJson(object(jsonDecode(current)));
+      await tx.insert('settings', {'key': 'intakePlans', 'value': jsonEncode(update(plans).toJson())},
+        conflictAlgorithm: ConflictAlgorithm.replace);
+    });
+  }
+
+  Future<AiConfig?> readConfig() async {
+    final raw = await setting('ai');
+    if (raw == null) return null;
+    final config = object(jsonDecode(raw));
+    final key = await _secrets.read(key: config['credential'] as String);
+    if (key == null) return null;
+    return AiConfig(config['provider'] as String, config['url'] as String, config['model'] as String,
+        key, true);
+  }
+
+  Future<void> saveConfig(AiConfig config) async {
+    final previous = await setting('ai');
+    final oldCredential = previous == null ? null : object(jsonDecode(previous))['credential'] as String;
+    final credential = 'ai.${newId()}';
+    await _secrets.write(key: credential, value: config.key);
+    try {
+      await setSetting('ai', jsonEncode({
+        'provider': config.provider, 'url': config.url, 'model': config.model,
+        'tools': config.tools, 'credential': credential,
+      }));
+    } catch (_) {
+      await _secrets.delete(key: credential);
+      rethrow;
+    }
+    if (oldCredential != null) {
+      await _secrets.delete(key: oldCredential);
+    }
+  }
+
+  Future<Journal> readJournal() async {
+    final db = await database;
+    return db.transaction((tx) async {
+      final entries = await tx.query('entries', orderBy: 'day DESC, rowid DESC');
+      final messages = await tx.query('messages', orderBy: 'seq');
+      final rows = await tx.query('settings', where: 'key IN (?, ?, ?)', whereArgs: ['goal', 'nutrition', 'intakePlans']);
+      final settings = {for (final row in rows) row['key']: row['value'] as String};
+      return Journal(
+        entries: entries.map(_entry).toList(),
+        messages: messages.map(_message).toList(),
+        legacyGoal: double.tryParse(settings['goal'] ?? '') ?? 2000,
+        nutrition: settings['nutrition'] == null ? null : NutritionProfile.fromJson(object(jsonDecode(settings['nutrition']!))),
+        intakePlans: settings['intakePlans'] == null ? null : IntakePlans.fromJson(object(jsonDecode(settings['intakePlans']!))),
+      );
+    });
+  }
+
+  Entry _entry(Map<String, Object?> row) => Entry.fromJson(object(jsonDecode(row['json'] as String)));
+  Message _message(Map<String, Object?> row) => Message.fromJson(object(jsonDecode(row['json'] as String)));
+
+  Future<void> addMessage(Message message) async {
+    await (await database).insert('messages', {'id': message.id, 'json': jsonEncode(message.toJson())},
+        conflictAlgorithm: ConflictAlgorithm.ignore);
+  }
+
+  Future<void> clearChat(String thread) async {
+    await (await database).transaction((tx) async {
+      final rows = await tx.query('messages');
+      final batch = tx.batch();
+      batch.delete('settings', where: 'key = ?', whereArgs: ['context:$thread']);
+      for (final row in rows) {
+        if (_message(row).thread == thread) batch.delete('messages', where: 'id = ?', whereArgs: [row['id']]);
+      }
+      await batch.commit(noResult: true);
+    });
+  }
+
+  Future<void> saveEntry(Entry entry, {String? messageId}) async {
+    await (await database).transaction((tx) async {
+      if (messageId != null) {
+        final rows = await tx.query('messages', where: 'id = ?', whereArgs: [messageId]);
+        if (rows.isEmpty) return;
+        final message = _message(rows.single);
+        if (message.confirmed || message.draft?.id != entry.id) return;
+        await tx.update('messages', {'json': jsonEncode(
+          Message(message.id, message.role, message.text, draft: entry, confirmed: true, thread: message.thread).toJson(),
+        )}, where: 'id = ?', whereArgs: [message.id]);
+      }
+      await _upsertEntry(tx, entry);
+    });
+  }
+
+  Future<void> _upsertEntry(DatabaseExecutor db, Entry entry) async {
+    final values = {'id': entry.id, 'day': entry.day, 'json': jsonEncode(entry.toJson())};
+    final updated = await db.update('entries', values, where: 'id = ?', whereArgs: [entry.id]);
+    if (updated == 0) await db.insert('entries', values);
+  }
+
+  Future<void> deleteEntry(String id) async {
+    await (await database).delete('entries', where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<Set<String>> installedPacks() async {
+    final rows = await (await database).rawQuery('SELECT DISTINCT pack FROM pack_items');
+    return rows.map((row) => row['pack'] as String).toSet();
+  }
+
+  Future<void> replacePack(String id, List<Map<String, dynamic>> items) async {
+    await (await database).transaction((tx) async {
+      final batch = tx.batch();
+      batch.delete('pack_items', where: 'pack = ?', whereArgs: [id]);
+      for (final item in items) {
+        batch.insert('pack_items', {'pack': id, 'name': item['name'], 'json': jsonEncode(item)});
+      }
+      await batch.commit(noResult: true);
+    });
+  }
+
+  Future<void> removePack(String id) async {
+    await (await database).delete('pack_items', where: 'pack = ?', whereArgs: [id]);
+  }
+
+  Future<List<Map<String, dynamic>>> searchPack(String pack, String term) async {
+    final query = term.trim();
+    if (query.isEmpty) return [];
+    final rows = await (await database).rawQuery(
+      'SELECT json FROM pack_items WHERE pack = ? AND instr(lower(name), lower(?)) > 0 ORDER BY length(name), name LIMIT 20',
+      [pack, query],
+    );
+    return rows.map((row) => object(jsonDecode(row['json'] as String))).toList();
+  }
+
+  Future<Map<String, dynamic>?> findFood(String name) async {
+    final rows = await (await database).query('pack_items',
+        where: 'pack = ? AND name = ? COLLATE NOCASE', whereArgs: ['usda', name], limit: 2);
+    if (rows.length != 1) return null;
+    return object(jsonDecode(rows.single['json'] as String));
+  }
+
+  Future<String> exportJson() async {
+    final journal = await readJournal();
+    return const JsonEncoder.withIndent('  ').convert({
+      'format': 'chatalorie', 'version': 1, 'goal': journal.goal, 'nutrition': journal.nutrition?.toJson(),
+      'intakePlans': journal.intakePlans?.toJson(),
+      if (journal.intakePlans != null) 'automaticCalories': journal.legacyGoal,
+      'entries': journal.entries.map((entry) => entry.toJson()).toList().reversed.toList(),
+      'messages': journal.messages.map((message) => message.toJson()).toList(),
+    });
+  }
+
+  Future<void> mergeBackup(Journal journal) async {
+    await (await database).transaction((tx) async {
+      final batch = tx.batch();
+      for (final entry in journal.entries) {
+        batch.insert('entries', {'id': entry.id, 'day': entry.day, 'json': jsonEncode(entry.toJson())},
+            conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
+      for (final message in journal.messages) {
+        batch.insert('messages', {'id': message.id, 'json': jsonEncode(message.toJson())},
+            conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
+      batch.insert('settings', {'key': 'goal', 'value': journal.legacyGoal.toString()},
+          conflictAlgorithm: ConflictAlgorithm.replace);
+      if (journal.nutrition != null) {
+        batch.insert('settings', {'key': 'nutrition', 'value': jsonEncode(journal.nutrition!.toJson())},
+            conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+      if (journal.intakePlans != null) {
+        batch.insert('settings', {'key': 'intakePlans', 'value': jsonEncode(journal.intakePlans!.toJson())},
+            conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+      await batch.commit(noResult: true);
+    });
+  }
+}
+
+Journal decodeBackup(String raw) {
+  final json = object(jsonDecode(raw));
+  if (json['format'] != 'chatalorie' || json['version'] != 1) {
+    throw const FormatException('这不是受支持的 Chatalorie 备份');
+  }
+  final entries = json['entries'];
+  final messages = json['messages'];
+  if (entries is! List || messages is! List || entries.length > 100000 || messages.length > 100000) {
+    throw const FormatException('备份内容无效');
+  }
+  return Journal(
+    entries: entries.map((item) => Entry.fromJson(object(item))).toList(),
+    messages: messages.map((item) => Message.fromJson(object(item))).toList(),
+    legacyGoal: number(json['automaticCalories'] ?? json['goal'], '每日目标', min: 1),
+    nutrition: json['nutrition'] == null ? null : NutritionProfile.fromJson(object(json['nutrition'])),
+    intakePlans: json['intakePlans'] == null ? null : IntakePlans.fromJson(object(json['intakePlans'])),
+  );
+}
