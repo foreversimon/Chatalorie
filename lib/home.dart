@@ -84,7 +84,7 @@ void openSettings(BuildContext context, {BuildContext? sourceContext}) =>
       Builder(
         builder: (context) => AppPage(
           title: '设置',
-          child: SettingsPage(onConnect: () => notify(context, '模型连接已保存')),
+          child: const SettingsPage(),
         ),
       ),
       sourceContext: sourceContext,

@@ -7,6 +7,7 @@ import 'package:sqflite/sqflite.dart';
 
 import 'models.dart';
 import 'nutrition.dart';
+import 'packs.dart';
 
 class JournalStore {
   final _secrets = const FlutterSecureStorage();
@@ -193,8 +194,14 @@ class JournalStore {
     return rows.map((row) => row['pack'] as String).toSet();
   }
 
-  Future<void> replacePack(String id, List<Map<String, dynamic>> items) async {
+  Future<void> replacePack(String id, List<Map<String, dynamic>> items,
+      {bool upgradeLegacyExercise = false}) async {
     await (await database).transaction((tx) async {
+      if (upgradeLegacyExercise) {
+        final current = await tx.query('pack_items', columns: ['json'],
+          where: 'pack = ?', whereArgs: [id], limit: 1);
+        if (current.isEmpty || object(jsonDecode(current.single['json'] as String)).containsKey('images')) return;
+      }
       final batch = tx.batch();
       batch.delete('pack_items', where: 'pack = ?', whereArgs: [id]);
       for (final item in items) {
@@ -208,21 +215,32 @@ class JournalStore {
     await (await database).delete('pack_items', where: 'pack = ?', whereArgs: [id]);
   }
 
-  Future<List<Map<String, dynamic>>> searchPack(String pack, String term) async {
-    final query = term.trim();
-    if (query.isEmpty) return [];
-    final rows = await (await database).rawQuery(
-      'SELECT json FROM pack_items WHERE pack = ? AND instr(lower(name), lower(?)) > 0 ORDER BY length(name), name LIMIT 20',
-      [pack, query],
-    );
+  Future<List<Map<String, dynamic>>> searchPack(String pack, String term,
+      {int limit = 20, int offset = 0}) async {
+    final query = packSearchName(pack, term).toLowerCase();
+    final words = RegExp(r'[\p{L}\p{N}]+', unicode: true)
+        .allMatches(query).map((match) => match.group(0)!).take(12).toSet();
+    final db = await database;
+    final rows = query.isEmpty
+        ? await db.query('pack_items', columns: ['json'], where: 'pack = ?',
+            whereArgs: [pack], orderBy: 'name COLLATE NOCASE, rowid', limit: limit, offset: offset)
+        : words.isEmpty ? <Map<String, Object?>>[] : await db.rawQuery(
+            'SELECT json FROM pack_items WHERE pack = ? '
+            '${words.map((_) => 'AND instr(lower(name), ?) > 0').join(' ')} '
+            'ORDER BY lower(name) = ? DESC, instr(lower(name), ?) > 0 DESC, '
+            'length(name), name COLLATE NOCASE, rowid LIMIT ? OFFSET ?',
+            [pack, ...words, query, query, limit, offset],
+          );
     return rows.map((row) => object(jsonDecode(row['json'] as String))).toList();
   }
 
-  Future<Map<String, dynamic>?> findFood(String name) async {
+  Future<Map<String, dynamic>?> findFood(String name, {String? source}) async {
     final rows = await (await database).query('pack_items',
-        where: 'pack = ? AND name = ? COLLATE NOCASE', whereArgs: ['usda', name], limit: 2);
-    if (rows.length != 1) return null;
-    return object(jsonDecode(rows.single['json'] as String));
+        where: 'pack = ? AND name = ? COLLATE NOCASE', whereArgs: ['usda', name],
+        limit: source == null ? 2 : null);
+    final matches = rows.map((row) => object(jsonDecode(row['json'] as String)))
+        .where((row) => source == null || row['source'] == source);
+    return matches.length == 1 ? matches.single : null;
   }
 
   Future<String> exportJson() async {

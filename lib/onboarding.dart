@@ -115,7 +115,6 @@ class BodyProfilePage extends ConsumerWidget {
           child: NutritionForm(
             key: ValueKey(jsonEncode(data.nutrition?.toJson())),
             initial: data.nutrition,
-            onSaved: () => notify(context, '身体资料已保存'),
           ),
         ),
       ],
@@ -171,6 +170,7 @@ class _OnboardingState extends ConsumerState<_Onboarding> {
   void _goTo(int next) => setState(() {
     _direction = next >= _step ? 1 : -1;
     _step = next;
+    _error = null;
   });
 
   Future<void> _finish() async {
@@ -180,7 +180,7 @@ class _OnboardingState extends ConsumerState<_Onboarding> {
       ref.invalidate(onboardingProvider);
       Navigator.of(context).pop();
     } catch (_) {
-      if (mounted) notify(context, '无法保存引导进度');
+      if (mounted) setState(() => _error = '无法保存引导进度');
     }
   }
 
@@ -354,6 +354,7 @@ class _OnboardingState extends ConsumerState<_Onboarding> {
                         ),
                       ],
                       if (_step == 2) ...[
+                        if (_error case final error?) InlineActionError(error),
                         Surface(
                           child: NutritionForm(
                             initial: ref
@@ -381,9 +382,9 @@ class _OnboardingState extends ConsumerState<_Onboarding> {
 }
 
 class NutritionForm extends ConsumerStatefulWidget {
-  const NutritionForm({super.key, this.initial, required this.onSaved});
+  const NutritionForm({super.key, this.initial, this.onSaved});
   final NutritionProfile? initial;
-  final VoidCallback onSaved;
+  final VoidCallback? onSaved;
 
   @override
   ConsumerState<NutritionForm> createState() => _NutritionFormState();
@@ -443,7 +444,7 @@ class _NutritionFormState extends ConsumerState<NutritionForm> {
       await ref.read(storeProvider).saveNutrition(profile);
       if (!mounted) return;
       ref.invalidate(journalProvider);
-      widget.onSaved();
+      widget.onSaved?.call();
     } on FormatException catch (error) {
       if (mounted) setState(() => _error = error.message);
     } catch (_) {

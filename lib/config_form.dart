@@ -8,9 +8,9 @@ import 'language.dart';
 import 'style.dart';
 
 class ConfigForm extends ConsumerStatefulWidget {
-  const ConfigForm({super.key, this.existing, required this.onConnect});
+  const ConfigForm({super.key, this.existing, this.onConnect});
   final AiConfig? existing;
-  final VoidCallback onConnect;
+  final VoidCallback? onConnect;
 
   @override
   ConsumerState<ConfigForm> createState() => _ConfigFormState();
@@ -86,7 +86,7 @@ class _ConfigFormState extends ConsumerState<ConfigForm> {
         if (!mounted) return;
         ref.invalidate(configProvider);
         setState(() => _status = '连接已保存，可以返回对话。');
-        widget.onConnect();
+        widget.onConnect?.call();
       }
     } catch (error) {
       if (mounted)

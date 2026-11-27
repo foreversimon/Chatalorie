@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'ai.dart';
+import 'chat_voice.dart';
 import 'config_form.dart';
 import 'language.dart';
 import 'models.dart';
@@ -15,24 +16,41 @@ import 'packs.dart';
 import 'state.dart';
 import 'store.dart';
 import 'style.dart';
+import 'voice_model.dart';
 
-class SettingsPage extends ConsumerWidget {
-  const SettingsPage({super.key, required this.onConnect});
-  final VoidCallback onConnect;
+class SettingsPage extends ConsumerStatefulWidget {
+  const SettingsPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends ConsumerState<SettingsPage> {
+  String? _languageError;
+  String? _backupError;
+
+  @override
+  Widget build(BuildContext context) {
     final store = ref.watch(storeProvider);
     final language =
         ref.watch(languageProvider).valueOrNull ?? AppLanguage.simplified;
     return ContentColumn(
       children: [
         Surface(
-          child: ConfigForm(
-            existing: ref.watch(configProvider).valueOrNull,
-            onConnect: onConnect,
-          ),
+          child: ConfigForm(existing: ref.watch(configProvider).valueOrNull),
         ),
+        if (ChatVoice.supportsOffline) ...[
+          const SizedBox(height: 14),
+          Surface(
+            padding: EdgeInsets.zero,
+            child: ListTile(
+              leading: const Icon(Icons.graphic_eq_rounded, color: accent),
+              title: const AppText('离线语音'),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => showVoiceModel(context),
+            ),
+          ),
+        ],
         const SizedBox(height: 14),
         Surface(
           child: Column(
@@ -52,14 +70,16 @@ class SettingsPage extends ConsumerWidget {
                 onChanged: (index) async {
                   final value = AppLanguage.values[index];
                   if (value == language) return;
+                  setState(() => _languageError = null);
                   try {
                     await store.setSetting('language', value.name);
                     if (context.mounted) ref.invalidate(languageProvider);
                   } catch (_) {
-                    if (context.mounted) notify(context, '无法保存语言');
+                    if (mounted) setState(() => _languageError = '无法保存语言');
                   }
                 },
               ),
+              if (_languageError case final error?) InlineActionError(error),
             ],
           ),
         ),
@@ -83,6 +103,7 @@ class SettingsPage extends ConsumerWidget {
                   Expanded(
                     child: OutlinedButton.icon(
                       onPressed: () async {
+                        setState(() => _backupError = null);
                         try {
                           final dir = await getTemporaryDirectory();
                           final file = File(
@@ -96,8 +117,7 @@ class SettingsPage extends ConsumerWidget {
                             flush: true,
                           );
                           if (!context.mounted) return;
-                          final box =
-                              context.findRenderObject() as RenderBox?;
+                          final box = context.findRenderObject() as RenderBox?;
                           await Share.shareXFiles(
                             [XFile(file.path, mimeType: 'application/json')],
                             sharePositionOrigin: box != null && box.hasSize
@@ -105,7 +125,7 @@ class SettingsPage extends ConsumerWidget {
                                 : null,
                           );
                         } catch (_) {
-                          if (context.mounted) notify(context, '无法导出备份');
+                          if (mounted) setState(() => _backupError = '无法导出备份');
                         }
                       },
                       icon: const Icon(Icons.ios_share_rounded, size: 18),
@@ -115,68 +135,71 @@ class SettingsPage extends ConsumerWidget {
                   const SizedBox(width: 10),
                   Expanded(
                     child: OutlinedButton.icon(
-                      onPressed: () => _import(context, ref),
+                      onPressed: _import,
                       icon: const Icon(Icons.file_open_rounded, size: 18),
                       label: const AppText('导入 JSON'),
                     ),
                   ),
                 ],
               ),
+              if (_backupError case final error?) InlineActionError(error),
             ],
           ),
         ),
       ],
     );
   }
-}
 
-Future<void> _import(BuildContext context, WidgetRef ref) async {
-  final store = ref.read(storeProvider);
-  try {
-    final file = await openFile(
-      acceptedTypeGroups: [
-        const XTypeGroup(
-          label: 'JSON',
-          extensions: ['json'],
-          uniformTypeIdentifiers: ['public.json'],
-        ),
-      ],
-    );
-    if (file == null) return;
-    if (await file.length() > 30 * 1024 * 1024) {
-      throw const FormatException('备份文件超过 30 MB');
-    }
-    final backup = decodeBackup(await file.readAsString());
-    if (!context.mounted) return;
-    final accepted = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const AppText('导入备份'),
-        content: AppText(
-          '找到 ${backup.entries.length} 条日志和 ${backup.messages.length} 条消息。'
-          '相同 ID 的记录将保留本机版本。每日目标将更新为 ${amount(backup.goal)} kcal。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const AppText('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const AppText('导入'),
+  Future<void> _import() async {
+    setState(() => _backupError = null);
+    final store = ref.read(storeProvider);
+    try {
+      final file = await openFile(
+        acceptedTypeGroups: [
+          const XTypeGroup(
+            label: 'JSON',
+            extensions: ['json'],
+            uniformTypeIdentifiers: ['public.json'],
           ),
         ],
-      ),
-    );
-    if (accepted != true) return;
-    await store.mergeBackup(backup);
-    if (context.mounted) {
-      ref.invalidate(journalProvider);
-      notify(context, '导入完成');
-    }
-  } catch (error) {
-    if (context.mounted) {
-      notify(context, error is FormatException ? error.message : '无法导入备份');
+      );
+      if (file == null) return;
+      if (await file.length() > 30 * 1024 * 1024) {
+        throw const FormatException('备份文件超过 30 MB');
+      }
+      final backup = decodeBackup(await file.readAsString());
+      if (!context.mounted) return;
+      final accepted = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const AppText('导入备份'),
+          content: AppText(
+            '找到 ${backup.entries.length} 条日志和 ${backup.messages.length} 条消息。'
+            '相同 ID 的记录将保留本机版本。每日目标将更新为 ${amount(backup.goal)} kcal。',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const AppText('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const AppText('导入'),
+            ),
+          ],
+        ),
+      );
+      if (accepted != true) return;
+      await store.mergeBackup(backup);
+      if (mounted) ref.invalidate(journalProvider);
+    } catch (error) {
+      if (mounted) {
+        setState(
+          () => _backupError = error is FormatException
+              ? error.message
+              : '无法导入备份',
+        );
+      }
     }
   }
 }
@@ -189,23 +212,24 @@ class PacksPage extends ConsumerStatefulWidget {
 
 class _PacksPageState extends ConsumerState<PacksPage> {
   String? _working;
+  (String, String)? _failure;
 
-  Future<void> _change(DataPack pack, bool installed) async {
-    setState(() => _working = pack.id);
+  Future<void> _change(DataPack pack, {bool remove = false}) async {
+    setState(() {
+      _working = pack.id;
+      _failure = null;
+    });
     final store = ref.read(storeProvider);
     try {
-      if (installed) {
+      if (remove) {
         await store.removePack(pack.id);
       } else {
         final rows = await downloadPack(ref.read(dioProvider), pack);
         await store.replacePack(pack.id, rows);
       }
-      if (mounted) {
-        ref.invalidate(packsProvider);
-        notify(context, installed ? '数据包已卸载' : '数据包已导入');
-      }
+      if (mounted) ref.invalidate(packsProvider);
     } catch (error) {
-      if (mounted) notify(context, apiError(error));
+      if (mounted) setState(() => _failure = (pack.id, apiError(error)));
     } finally {
       if (mounted) setState(() => _working = null);
     }
@@ -273,6 +297,11 @@ class _PacksPageState extends ConsumerState<PacksPage> {
                     ),
                     const SizedBox(height: 6),
                     Text(pack.details, style: const TextStyle(color: muted)),
+                    if (_failure case (
+                      final id,
+                      final error,
+                    ) when id == pack.id)
+                      InlineActionError(error),
                     AnimatedSize(
                       duration: const Duration(milliseconds: 240),
                       child: _working == pack.id
@@ -301,10 +330,15 @@ class _PacksPageState extends ConsumerState<PacksPage> {
                             icon: const Icon(Icons.search_rounded, size: 18),
                             label: const AppText('浏览数据'),
                           ),
+                          if (pack.category == PackCategory.exercise)
+                            TextButton(
+                              onPressed: _working != null ? null : () => _change(pack),
+                              child: const AppText('更新数据包'),
+                            ),
                           TextButton.icon(
                             onPressed: _working != null || !installed.hasValue
                                 ? null
-                                : () => _change(pack, true),
+                                : () => _change(pack, remove: true),
                             style: TextButton.styleFrom(foregroundColor: rose),
                             icon: const Icon(
                               Icons.delete_outline_rounded,
@@ -316,7 +350,7 @@ class _PacksPageState extends ConsumerState<PacksPage> {
                           FilledButton.icon(
                             onPressed: _working != null || !installed.hasValue
                                 ? null
-                                : () => _change(pack, false),
+                                : () => _change(pack),
                             icon: const Icon(Icons.download_rounded, size: 18),
                             label: const AppText('下载并安装'),
                           ),
@@ -343,7 +377,23 @@ class _SearchPack extends StatefulWidget {
 }
 
 class _SearchPackState extends State<_SearchPack> {
-  Future<List<Map<String, dynamic>>>? _result;
+  static const _pageSize = 20;
+  late Future<List<Map<String, dynamic>>> _result;
+  String _query = '';
+  int _page = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _load(0);
+  }
+
+  void _load(int page) {
+    _page = page;
+    _result = widget.store.searchPack(
+      widget.pack.id, _query, limit: _pageSize + 1, offset: page * _pageSize,
+    );
+  }
 
   @override
   Widget build(BuildContext context) => AlertDialog(
@@ -356,13 +406,13 @@ class _SearchPackState extends State<_SearchPack> {
           FloatingField(
             child: TextField(
               decoration: const InputDecoration(
-                label: AppText('输入英文关键词'),
+                label: AppText('搜索英文或常见中文名称'),
                 prefixIcon: Icon(Icons.search_rounded, size: 19, color: muted),
               ),
-              autofocus: true,
-              onChanged: (text) => setState(
-                () => _result = widget.store.searchPack(widget.pack.id, text),
-              ),
+              onChanged: (text) => setState(() {
+                _query = text;
+                _load(0);
+              }),
             ),
           ),
           const SizedBox(height: 8),
@@ -370,34 +420,57 @@ class _SearchPackState extends State<_SearchPack> {
             child: FutureBuilder(
               future: _result,
               builder: (context, snapshot) {
+                if (snapshot.connectionState != ConnectionState.done) {
+                  return const Center(child: CircularProgressIndicator());
+                }
                 if (snapshot.hasError) {
                   return const Center(child: AppText('读取失败'));
                 }
-                if (_result == null) return const SizedBox.shrink();
-                if (!snapshot.hasData) {
-                  return const Center(child: CircularProgressIndicator());
-                }
                 final rows = snapshot.data!;
                 if (rows.isEmpty) return const Center(child: AppText('没有结果'));
-                return ListView(
+                return Column(
                   children: [
-                    for (final row in rows)
-                      if (widget.pack.id == 'usda')
-                        ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: Text(row['name'] as String),
-                          subtitle: Text(
-                            '${amount(row['kcal'] as num)} kcal / 100 g',
-                            style: const TextStyle(fontFeatures: numFeatures),
-                          ),
-                        )
-                      else
-                        ExpansionTile(
-                          tilePadding: EdgeInsets.zero,
-                          title: Text(row['name'] as String),
-                          subtitle: Text(row['muscles'] as String),
-                          children: [Text(row['instructions'] as String)],
-                        ),
+                    Expanded(
+                      child: ListView(
+                        key: ObjectKey(_result),
+                        children: [
+                          for (final row in rows.take(_pageSize))
+                            if (widget.pack.category == PackCategory.food)
+                              ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                title: Text(row['name'] as String),
+                                subtitle: Text(
+                                  '${amount(row['kcal'] as num)} kcal / 100 g',
+                                  style: const TextStyle(fontFeatures: numFeatures),
+                                ),
+                              )
+                            else
+                              ExpansionTile(
+                                tilePadding: EdgeInsets.zero,
+                                title: Text(row['name'] as String),
+                                subtitle: Text(row['muscles'] as String),
+                                children: [
+                                  for (final image in exerciseImages(row))
+                                    Image.network(
+                                      image.toString(),
+                                      height: 130,
+                                      fit: BoxFit.contain,
+                                      errorBuilder: (_, _, _) => const AppText('示范图加载失败'),
+                                    ),
+                                  Text(row['instructions'] as String),
+                                ],
+                              ),
+                        ],
+                      ),
+                    ),
+                    if (_page > 0 || rows.length > _pageSize)
+                      Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                        IconButton(tooltip: context.tr('上一页'), icon: const Icon(Icons.chevron_left),
+                          onPressed: _page == 0 ? null : () => setState(() => _load(_page - 1))),
+                        Text('${_page + 1}'),
+                        IconButton(tooltip: context.tr('下一页'), icon: const Icon(Icons.chevron_right),
+                          onPressed: rows.length <= _pageSize ? null : () => setState(() => _load(_page + 1))),
+                      ]),
                   ],
                 );
               },

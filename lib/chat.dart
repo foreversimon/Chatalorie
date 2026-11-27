@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -8,16 +9,19 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'chat_skills.dart';
+import 'chat_voice.dart';
 import 'editor.dart';
 import 'home.dart';
 import 'models.dart';
 import 'motion.dart';
 import 'nutrition.dart';
 import 'onboarding.dart';
+import 'packs.dart';
 import 'records.dart';
 import 'state.dart';
 import 'language.dart';
 import 'style.dart';
+import 'voice_model.dart';
 
 enum _AttachmentAction { camera, gallery }
 
@@ -59,23 +63,37 @@ class ChatPage extends ConsumerStatefulWidget {
   ConsumerState<ChatPage> createState() => _ChatPageState();
 }
 
-class _ChatPageState extends ConsumerState<ChatPage> {
+class _ChatPageState extends ConsumerState<ChatPage>
+    with WidgetsBindingObserver {
   final _composer = TextEditingController();
   final _composerFocus = FocusNode();
   final _scroll = ScrollController();
   final _picker = ImagePicker();
   final _saving = <String>{};
   final _photos = <_Photo>[];
+  late final _voice = ChatVoice(
+    onResult: _onVoiceResult,
+    onError: _voiceError,
+    onFallback: () => _offlineVoice = true,
+  );
   // Messages already on screen; only messages that arrive later animate in.
   final _seen = <String>{};
   String? _primedThread;
   bool _pickingPhoto = false;
+  bool _previewingPhoto = false;
   bool _menuOpen = false;
+  bool _voiceMode = false;
+  bool _offlineVoice = false;
+  bool _appPaused = false;
+  String? _actionError;
+  Timer? _voiceRestart;
   int _tab = 0;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _voice.addListener(_voiceChanged);
     _recoverLostPhotos();
     if (widget.startCamera) {
       Future<void>.delayed(const Duration(milliseconds: 400), () {
@@ -109,6 +127,9 @@ class _ChatPageState extends ConsumerState<ChatPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _voiceRestart?.cancel();
+    _voice.dispose();
     _composer.dispose();
     _composerFocus.dispose();
     _scroll.dispose();
@@ -117,6 +138,102 @@ class _ChatPageState extends ConsumerState<ChatPage> {
 
   bool get _canTakePhoto => defaultTargetPlatform == TargetPlatform.android ||
       defaultTargetPlatform == TargetPlatform.iOS;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      _appPaused = true;
+      _pauseVoiceCapture();
+    } else if (state == AppLifecycleState.resumed && _appPaused) {
+      _appPaused = false;
+      _scheduleVoice();
+    }
+  }
+
+  void _voiceChanged() => setState(() {});
+
+  void _setActionError(String? message) {
+    if (mounted && _actionError != message) {
+      setState(() => _actionError = message);
+    }
+  }
+
+  bool get _canListen => mounted && _voiceMode && !_appPaused &&
+      !_menuOpen && !_pickingPhoto && !_previewingPhoto && _tab == 0;
+
+  void _startVoice() {
+    setState(() {
+      _voiceMode = true;
+      _offlineVoice = false;
+    });
+    _composerFocus.unfocus();
+    _listenForVoice();
+  }
+
+  void _listenForVoice() {
+    if (!_canListen || _voice.active) return;
+    _setActionError(null);
+    _voice.start(switch (AppLanguage.of(context)) {
+      AppLanguage.simplified => 'zh-CN',
+      AppLanguage.traditional => 'zh-TW',
+      AppLanguage.english => 'en-US',
+    }, offlineOnly: _offlineVoice);
+  }
+
+  void _scheduleVoice() {
+    if (!_canListen || _voice.active) return;
+    _voiceRestart?.cancel();
+    _voiceRestart = Timer(const Duration(milliseconds: 250), _listenForVoice);
+  }
+
+  void _pauseVoiceCapture() {
+    _voiceRestart?.cancel();
+    _voice.cancel();
+  }
+
+  void _exitVoice() {
+    setState(() {
+      _voiceMode = false;
+      _actionError = null;
+    });
+    _pauseVoiceCapture();
+  }
+
+  void _onVoiceResult(String text) {
+    if (!_canListen) return;
+    _send(transcript: text);
+    if (ref.read(configProvider).valueOrNull != null) _scheduleVoice();
+  }
+
+  void _voiceError(String code) {
+    if (!_canListen) return;
+    if (code == 'noSpeech') {
+      _scheduleVoice();
+      return;
+    }
+    if (code == 'offlineModelRequired') {
+      _prepareVoiceModel();
+      return;
+    }
+    _setActionError(switch (code) {
+      'permission' => '请在系统设置中允许麦克风和语音识别',
+      'offlineUnavailable' => '离线语音暂时不可用',
+      _ => '系统语音识别暂时不可用',
+    });
+  }
+
+  Future<void> _prepareVoiceModel() async {
+    final thread = ref.read(threadProvider);
+    final installed = await showVoiceModel(context);
+    if (!installed || !_canListen || _voice.active ||
+        ref.read(threadProvider) != thread ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    _offlineVoice = true;
+    _scheduleVoice();
+  }
 
   Future<void> _showAttachmentMenu(BuildContext buttonContext) async {
     final overlay =
@@ -129,8 +246,10 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     final anchor =
         button.localToGlobal(Offset.zero, ancestor: overlay) & button.size;
     final language = AppLanguage.of(context);
+    final voiceMenu = _voiceMode;
     var showingSkills = false;
     setState(() => _menuOpen = true);
+    if (voiceMenu) _pauseVoiceCapture();
     final selected = await showGeneralDialog<Object>(
       context: buttonContext,
       useRootNavigator: true,
@@ -165,7 +284,8 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                 .clamp(top, constraints.maxHeight)
                 .toDouble();
             void select(Object action) => Navigator.pop(dialogContext, action);
-            final items = <(String, IconData, VoidCallback)>[
+            final canAddPhoto = _photos.length < _maxPhotos;
+            final items = <(String, IconData, VoidCallback?)>[
               if (showingSkills) ...[
                 (
                   '返回',
@@ -183,18 +303,19 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                   (
                     '拍照',
                     Icons.photo_camera_rounded,
-                    () => select(_AttachmentAction.camera),
+                    canAddPhoto ? () => select(_AttachmentAction.camera) : null,
                   ),
                 (
                   '相册',
                   Icons.photo_library_rounded,
-                  () => select(_AttachmentAction.gallery),
+                  canAddPhoto ? () => select(_AttachmentAction.gallery) : null,
                 ),
-                (
-                  '技能',
-                  Icons.auto_awesome_rounded,
-                  () => setMenuState(() => showingSkills = true),
-                ),
+                if (!voiceMenu)
+                  (
+                    '技能',
+                    Icons.auto_awesome_rounded,
+                    () => setMenuState(() => showingSkills = true),
+                  ),
               ],
             ];
             return Stack(
@@ -251,35 +372,53 @@ class _ChatPageState extends ConsumerState<ChatPage> {
         ),
       ),
     );
-    if (mounted) setState(() => _menuOpen = false);
-    if (!mounted || selected == null) return;
-    switch (selected) {
-      case _AttachmentAction.camera:
-        // Wait for the attachment dialog to finish dismissing before starting
-        // an external camera Activity on Android.
-        await Future<void>.delayed(const Duration(milliseconds: 280));
-        if (mounted) await _captureBurst();
-      case _AttachmentAction.gallery:
-        await Future<void>.delayed(const Duration(milliseconds: 240));
-        if (mounted) await _pickGallery();
-      case ChatSkill skill:
-        _insertMention(skill);
+    try {
+      if (!mounted || selected == null) return;
+      switch (selected) {
+        case _AttachmentAction.camera:
+          // Let the dialog finish dismissing before opening the camera activity.
+          await Future<void>.delayed(const Duration(milliseconds: 280));
+          if (mounted) await _captureBurst();
+        case _AttachmentAction.gallery:
+          await Future<void>.delayed(const Duration(milliseconds: 240));
+          if (mounted) await _pickGallery();
+        case ChatSkill skill:
+          _insertMention(skill);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _menuOpen = false);
+        if (voiceMenu) _scheduleVoice();
+      }
     }
   }
 
-  void _send() {
+  void _send({String? transcript}) {
     final config = ref.read(configProvider).valueOrNull;
-    final value = _composer.text.trim();
+    final value = transcript ?? _composer.text.trim();
+    final thread = ref.read(threadProvider);
+    final running = ref.read(chatProvider);
+    final interrupt = transcript != null && running.thread == thread;
+    final blocked = running.busy && !interrupt;
+    if (transcript != null && (config == null || blocked)) {
+      final draft = _composer.text.trim();
+      _composer.text = draft.isEmpty ? transcript : '$draft\n$transcript';
+    }
     if (config == null) {
       widget.onSetup();
       return;
     }
-    if ((value.isEmpty && _photos.isEmpty) || value == '@' || ref.read(chatProvider).busy) return;
+    if ((value.isEmpty && _photos.isEmpty) || value == '@' || blocked) return;
     final images = [for (final photo in _photos) photo.dataUrl];
-    _composer.clear();
-    setState(_photos.clear);
+    if (transcript == null) _composer.clear();
+    setState(() {
+      _photos.clear();
+      _actionError = null;
+    });
     if (_scroll.hasClients) _scroll.jumpTo(0);
-    ref.read(chatProvider.notifier).send(value, config, thread: ref.read(threadProvider), imageDataUrls: images);
+    ref.read(chatProvider.notifier).send(
+      value, config, thread: thread, imageDataUrls: images, interrupt: interrupt,
+    );
   }
 
   Future<_Photo> _readPhoto(XFile file) async {
@@ -292,7 +431,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
 
   void _photoError(Object error, ImageSource source) {
     if (!mounted) return;
-    notify(context, switch (error) {
+    _setActionError(switch (error) {
       FormatException(:final message) => message,
       PlatformException() => source == ImageSource.camera ? '无法打开相机，请检查权限或模拟器相机设置' : '无法打开相册',
       _ => '无法读取照片',
@@ -303,12 +442,11 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   Future<void> _pickGallery() async {
     if (_pickingPhoto) return;
     final remaining = _maxPhotos - _photos.length;
-    if (remaining <= 0) {
-      notify(context, '最多添加 $_maxPhotos 张照片');
-      return;
-    }
+    if (remaining <= 0) return;
+    _setActionError(null);
     final thread = ref.read(threadProvider);
     setState(() => _pickingPhoto = true);
+    _pauseVoiceCapture();
     try {
       final files = remaining == 1
           ? [?await _picker.pickImage(source: ImageSource.gallery, maxWidth: 1440, maxHeight: 1440,
@@ -326,20 +464,24 @@ class _ChatPageState extends ConsumerState<ChatPage> {
           failure ??= error;
         }
       }
-      if (files.length > remaining && mounted) notify(context, '最多添加 $_maxPhotos 张照片');
       if (failure != null) _photoError(failure, ImageSource.gallery);
     } catch (error) {
       _photoError(error, ImageSource.gallery);
     } finally {
-      if (mounted) setState(() => _pickingPhoto = false);
+      if (mounted) {
+        setState(() => _pickingPhoto = false);
+        _scheduleVoice();
+      }
     }
   }
 
   /// Takes photos one after another until the user taps “完成”.
   Future<void> _captureBurst() async {
     if (_pickingPhoto || !_canTakePhoto) return;
+    _setActionError(null);
     final thread = ref.read(threadProvider);
     setState(() => _pickingPhoto = true);
+    _pauseVoiceCapture();
     try {
       var shot = 0;
       while (mounted && _photos.length < _maxPhotos && thread == ref.read(threadProvider)) {
@@ -358,11 +500,11 @@ class _ChatPageState extends ConsumerState<ChatPage> {
           imageQuality: 82,
           requestFullMetadata: false,
         );
-        if (file == null || !mounted) break;
+        if (file == null || !mounted || thread != ref.read(threadProvider)) break;
         shot++;
         try {
           final photo = await _readPhoto(file);
-          if (!mounted) break;
+          if (!mounted || thread != ref.read(threadProvider)) break;
           setState(() => _photos.add(photo));
         } catch (error) {
           _photoError(error, ImageSource.camera);
@@ -377,7 +519,10 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     } catch (error) {
       _photoError(error, ImageSource.camera);
     } finally {
-      if (mounted) setState(() => _pickingPhoto = false);
+      if (mounted) {
+        setState(() => _pickingPhoto = false);
+        _scheduleVoice();
+      }
     }
   }
 
@@ -446,6 +591,8 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   );
 
   void _previewPhoto(int initialIndex) {
+    _previewingPhoto = true;
+    _pauseVoiceCapture();
     var current = initialIndex;
     final controller = PageController(initialPage: initialIndex);
     showGeneralDialog<void>(
@@ -498,7 +645,11 @@ class _ChatPageState extends ConsumerState<ChatPage> {
           );
         },
       ),
-    ).whenComplete(controller.dispose);
+    ).whenComplete(() {
+      controller.dispose();
+      _previewingPhoto = false;
+      _scheduleVoice();
+    });
   }
 
   void _insertMention([ChatSkill? skill]) {
@@ -518,14 +669,13 @@ class _ChatPageState extends ConsumerState<ChatPage> {
 
   Future<void> _persist(Entry entry, {String? messageId}) async {
     if (!_saving.add(entry.id)) return;
-    setState(() {});
+    setState(() => _actionError = null);
     try {
       await ref.read(storeProvider).saveEntry(entry, messageId: messageId);
       if (!mounted) return;
       ref.invalidate(journalProvider);
-      notify(context, '已保存到 ${entry.day}');
     } catch (_) {
-      if (mounted) notify(context, '保存失败，请重试');
+      _setActionError('保存失败，请重试');
     } finally {
       _saving.remove(entry.id);
       if (mounted) setState(() {});
@@ -543,34 +693,40 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       ],
     ));
     if (accepted != true || !mounted || ref.read(chatProvider).busy) return;
+    _setActionError(null);
     try {
       await ref.read(storeProvider).clearChat(thread);
       if (mounted) ref.invalidate(journalProvider);
     } catch (_) {
-      if (mounted) notify(context, '清空失败');
+      _setActionError('清空失败');
     }
   }
 
   Future<void> _sample() async {
+    _setActionError(null);
     try {
       await ref.read(chatProvider.notifier).sample(ref.read(threadProvider));
       if (_scroll.hasClients) _scroll.jumpTo(0);
     } catch (_) {
-      if (mounted) notify(context, '无法加载离线示例');
+      _setActionError('无法加载离线示例');
     }
   }
 
   void _openThread(String id) {
     ref.read(threadProvider.notifier).state = id;
     setState(() => _tab = 0);
+    _scheduleVoice();
   }
 
   @override
   Widget build(BuildContext context) {
     ref.listen(threadProvider, (previous, current) {
+      _setActionError(null);
+      _pauseVoiceCapture();
       _composer.clear();
       setState(_photos.clear);
       if (_scroll.hasClients) _scroll.jumpTo(0);
+      _scheduleVoice();
     });
     final journal = ref.watch(journalProvider);
     return Column(children: [
@@ -581,7 +737,11 @@ class _ChatPageState extends ConsumerState<ChatPage> {
             CircleButton(icon: Icons.arrow_back_rounded, tooltip: '返回', onPressed: () => Navigator.of(context).maybePop())
           else const SizedBox(width: 44),
           Expanded(child: Center(child: PillTabs(labels: const ['聊天', '会话'], selected: _tab,
-            onChanged: (tab) => setState(() => _tab = tab)))),
+            onChanged: (tab) {
+              _pauseVoiceCapture();
+              setState(() => _tab = tab);
+              _scheduleVoice();
+            }))),
           CircleButton.custom(
             glyph: const CustomPaint(key: ValueKey('new-chat-outline'), size: Size.square(21), painter: _NewChatPainter()),
             tooltip: '新建对话',
@@ -697,6 +857,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
           );
         },
       )),
+      if (!_voiceMode)
       ValueListenableBuilder(valueListenable: _composer, builder: (context, value, _) {
         final active = _activeMention(value);
         final query = active?.group(1)!.toLowerCase();
@@ -725,6 +886,8 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       SafeArea(top: false, child: Padding(
         padding: EdgeInsets.fromLTRB(gutter, 4, gutter, 10),
         child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 760), child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (_actionError case final error?)
+            Align(alignment: Alignment.centerLeft, child: InlineActionError(error)),
           if (config == null && !configState.isLoading)
             Align(alignment: Alignment.centerLeft, child: TextButton.icon(onPressed: widget.onSetup, icon: const Icon(Icons.key_rounded, size: 17),
               label: const AppText('配置 API Key'),
@@ -739,7 +902,35 @@ class _ChatPageState extends ConsumerState<ChatPage> {
               addCamera: _pickingPhoto || !_canTakePhoto || _photos.length >= _maxPhotos ? null : _captureBurst,
             ),
           ),
-          ListenableBuilder(
+          if (_voiceMode)
+            Row(
+              key: const ValueKey('chat-voice-composer'),
+              children: [
+                Builder(
+                  builder: (buttonContext) => CircleButton(
+                    icon: Icons.add_rounded,
+                    tooltip: '添加到对话',
+                    onPressed: _pickingPhoto || _menuOpen
+                        ? null
+                        : () => _showAttachmentMenu(buttonContext),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ChatVoiceWave(
+                    voice: _voice,
+                    onResume: _canListen && !_voice.active ? _listenForVoice : null,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                CircleButton(
+                  icon: Icons.close_rounded,
+                  tooltip: '取消语音输入',
+                  onPressed: _exitVoice,
+                ),
+              ],
+            )
+          else TextFieldTapRegion(child: ListenableBuilder(
             listenable: _composerFocus,
             builder: (context, child) => AnimatedContainer(
               key: const ValueKey('chat-composer-frame'),
@@ -801,18 +992,20 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                     child: ValueListenableBuilder(
                       valueListenable: _composer,
                       builder: (context, value, _) {
-                        final ready =
-                            chat.busy ||
-                            !(running.busy ||
-                                config == null ||
-                                (value.text.trim().isEmpty && _photos.isEmpty) ||
-                                value.text.trim() == '@');
+                        final text = value.text.trim();
+                        final hasOnlyPhotos = text.isEmpty && _photos.isNotEmpty;
+                        final voice = !chat.busy && !hasOnlyPhotos &&
+                            (text.isEmpty || !_composerFocus.hasFocus);
+                        final ready = chat.busy ||
+                            (!running.busy && (voice
+                                ? !_pickingPhoto
+                                : config != null && text != '@'));
                         return AnimatedScale(
                           scale: ready ? 1 : 0.9,
                           duration: const Duration(milliseconds: 220),
                           curve: Curves.easeOutBack,
                           child: IconButton.filled(
-                            tooltip: context.tr(chat.busy ? '停止生成' : '发送'),
+                            tooltip: context.tr(chat.busy ? '停止生成' : voice ? '语音输入' : '发送'),
                             style: IconButton.styleFrom(
                               backgroundColor: accent,
                               foregroundColor: onAccent,
@@ -823,13 +1016,15 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                             onPressed: chat.busy
                                 ? ref.read(chatProvider.notifier).stop
                                 : ready
-                                ? _send
+                                ? (voice ? _startVoice : _send)
                                 : null,
                             icon: AnimatedSwitcher(
                               duration: const Duration(milliseconds: 200),
                               transitionBuilder: (child, animation) =>
                                   ScaleTransition(scale: animation, child: child),
-                              child: Icon(
+                              child: voice ? const ChatVoiceIcon(
+                                key: ValueKey('chat-voice-icon'),
+                              ) : Icon(
                                 chat.busy
                                     ? Icons.stop_rounded
                                     : Icons.arrow_upward_rounded,
@@ -877,7 +1072,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                 ),
               ),
             ),
-          ),
+          )),
         ])),
       )),
     ]));
@@ -885,14 +1080,14 @@ class _ChatPageState extends ConsumerState<ChatPage> {
 
   Future<void> _confirmSettings(String messageId) async {
     if (!_saving.add(messageId)) return;
-    setState(() {});
+    setState(() => _actionError = null);
     try {
       await ref.read(storeProvider).confirmSettingsDraft(messageId);
       if (mounted) ref.invalidate(journalProvider);
     } on FormatException catch (error) {
-      if (mounted) notify(context, error.message);
+      _setActionError(error.message);
     } catch (_) {
-      if (mounted) notify(context, '无法保存修改');
+      _setActionError('无法保存修改');
     } finally {
       if (mounted) setState(() => _saving.remove(messageId));
     }
@@ -1032,6 +1227,7 @@ class _Sessions extends ConsumerStatefulWidget {
 class _SessionsState extends ConsumerState<_Sessions> {
   String? _revealed;
   String? _draggingThread;
+  String? _error;
   double _dragWidth = 0;
 
   bool _isBusy(String thread) {
@@ -1077,13 +1273,14 @@ class _SessionsState extends ConsumerState<_Sessions> {
       ),
     );
     if (edited == null || !mounted || _isBusy(thread)) return;
+    setState(() => _error = null);
     try {
       await ref.read(storeProvider).renameConversation(thread, edited);
       if (!mounted) return;
       ref.invalidate(journalProvider);
       setState(() => _revealed = null);
     } catch (_) {
-      if (mounted) notify(context, '无法保存修改');
+      if (mounted) setState(() => _error = '无法保存修改');
     }
   }
 
@@ -1107,6 +1304,7 @@ class _SessionsState extends ConsumerState<_Sessions> {
       ),
     );
     if (accepted != true || !mounted || _isBusy(thread)) return;
+    setState(() => _error = null);
     try {
       await ref.read(storeProvider).clearChat(thread);
       if (!mounted) return;
@@ -1116,7 +1314,7 @@ class _SessionsState extends ConsumerState<_Sessions> {
       ref.invalidate(journalProvider);
       setState(() => _revealed = null);
     } catch (_) {
-      if (mounted) notify(context, '删除失败');
+      if (mounted) setState(() => _error = '删除失败');
     }
   }
 
@@ -1135,6 +1333,7 @@ class _SessionsState extends ConsumerState<_Sessions> {
             label: const AppText('新建对话'),
           ),
         ),
+        if (_error case final error?) InlineActionError(error),
         const SizedBox(height: 14),
         if (history.isEmpty)
           const Reveal(
@@ -1339,7 +1538,7 @@ IconData _skillIcon(ChatSkill skill) => switch (skill) {
   ChatSkill.weight => Icons.monitor_weight_rounded,
 };
 
-Widget _menuItem(String label, IconData icon, VoidCallback onPressed) => TextButton(
+Widget _menuItem(String label, IconData icon, VoidCallback? onPressed) => TextButton(
   onPressed: onPressed,
   style: TextButton.styleFrom(
     minimumSize: const Size(0, 54),
@@ -1476,12 +1675,23 @@ class _MessageView extends StatelessWidget {
             selectable: true,
             styleSheet: MarkdownStyleSheet.fromTheme(theme).copyWith(
               p: theme.textTheme.bodyLarge?.copyWith(height: 1.65),
-              code: theme.textTheme.bodyMedium?.copyWith(backgroundColor: raised, fontFamily: 'monospace'),
+              code: theme.textTheme.bodyMedium?.copyWith(backgroundColor: raised),
               codeblockDecoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(12)),
               blockquoteDecoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(12),
                 border: const Border(left: BorderSide(color: accent, width: 3))),
             ),
-            imageBuilder: (uri, title, alt) => Text(alt ?? '图片'),
+            imageBuilder: (uri, title, alt) => !isExerciseImage(uri)
+                ? Text(alt ?? '图片')
+                : Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Image.network(
+                      uri.toString(),
+                      height: 180,
+                      fit: BoxFit.contain,
+                      semanticLabel: alt,
+                      errorBuilder: (_, _, _) => const AppText('示范图加载失败'),
+                    ),
+                  ),
           ),
         if (message.text.isNotEmpty && card != null) const SizedBox(height: 12),
         if (card != null) card!,

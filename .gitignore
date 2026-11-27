@@ -1,19 +1,42 @@
+# Flutter and Dart generated files
 .dart_tool/
 .flutter-plugins*
 .packages
+.pub/
+.pub-cache/
 build/
+coverage/
+
+# Local editor and OS files
 .idea/
+/.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Platform build caches and diagnostic logs
 android/local.properties
 android/.gradle/
+android/.kotlin/
 ios/Pods/
 ios/Flutter/ephemeral/
+*.log
+
+# Local configuration, signing keys, and databases
 *.jks
+*.keystore
+*.p12
+*.pfx
 key.properties
-*.iml
 .env
 .env.*
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
+
+# Locally exported builds and project archives
+*.apk
+*.aab
+*.ipa
 /Chatalorie-Plan.md
 /Chatalorie-*-source.zip

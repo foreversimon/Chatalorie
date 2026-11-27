@@ -37,6 +37,12 @@ flutter run
 - [USDA FoodData Central](https://fdc.nal.usda.gov/download-datasets/) 提供 Foundation Foods 数据，使用 CC0。
 - [Free Exercise DB](https://github.com/yuhonas/free-exercise-db) 提供英文动作库，上游标注 Unlicense。
 
+## 离线语音
+
+Android 和 iOS 可以在 **设置 → 离线语音** 提前下载约 241 MB 的模型。系统语音识别不可用时，聊天会切换到手机本地转写。Silero 检测到停说后，转写结果会按正常聊天消息发送。离线模式只在设备上处理麦克风音频，后续 AI 回复仍取决于配置的聊天服务。
+
+此功能使用 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)、[Silero VAD](https://github.com/snakers4/silero-vad) 和 FunASR 的 [SenseVoiceSmall int8](https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17)。权重按需下载并遵循 [FunASR 模型许可](https://github.com/modelscope/FunASR#license)。
+
 ## 摄入目标
 
 身体资料用于估算自动热量目标。计算以 [Mifflin–St Jeor](https://pubmed.ncbi.nlm.nih.gov/2305711/) 静息代谢公式为基础，结合活动等级和目标调整。估算值可在摄入方案中改成手动热量。保存多个方案后，可切换当前启用的方案。

@@ -127,7 +127,6 @@ class _IntakePlansPageState extends ConsumerState<IntakePlansPage> {
       _days = [for (var i = 0; i < 7; i++) source.copy()];
       _error = null;
     });
-    notify(context, '已应用到周一至周日');
   }
 
   void _startMacroDrag(String key) {
@@ -158,15 +157,15 @@ class _IntakePlansPageState extends ConsumerState<IntakePlansPage> {
 
   Future<void> _activate(SavedIntakePlan plan) async {
     if (_busy) return;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
     try {
       await _update((plans) => plans.activate(plan.id));
-      if (mounted) {
-        _loadPlan(plan);
-        notify(context, '已启用「${plan.name}」');
-      }
+      if (mounted) _loadPlan(plan);
     } catch (_) {
-      if (mounted) notify(context, '无法启用方案');
+      if (mounted) setState(() => _error = '无法启用方案');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -193,23 +192,21 @@ class _IntakePlansPageState extends ConsumerState<IntakePlansPage> {
       ),
     );
     if (confirmed != true || !mounted) return;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
     try {
       late IntakePlans updated;
       await _update((plans) {
         updated = plans.remove(plan.id);
         return updated;
       });
-      if (mounted) {
-        if (_selectedId == plan.id) {
-          _loadPlan(updated.active);
-        }
-        notify(context, '方案已删除');
-      }
+      if (mounted && _selectedId == plan.id) _loadPlan(updated.active);
     } on FormatException catch (error) {
-      if (mounted) notify(context, error.message);
+      if (mounted) setState(() => _error = error.message);
     } catch (_) {
-      if (mounted) notify(context, '删除失败');
+      if (mounted) setState(() => _error = '删除失败');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -236,10 +233,7 @@ class _IntakePlansPageState extends ConsumerState<IntakePlansPage> {
         final saved = plans.save(plan);
         return wasCreating ? saved.activate(plan.id) : saved;
       });
-      if (mounted) {
-        _loadPlan(plan);
-        notify(context, wasCreating ? '方案已创建并启用' : '方案已保存');
-      }
+      if (mounted) _loadPlan(plan);
     } on FormatException catch (error) {
       if (mounted) setState(() => _error = error.message);
     } catch (_) {

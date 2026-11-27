@@ -76,6 +76,24 @@ class AppText extends StatelessWidget {
 }
 
 const _english = <String, String>{
+  '离线语音': 'Offline voice',
+  '离线模型已安装': 'Offline model installed',
+  '下载约 241 MB。安装后，系统语音不可用时将自动使用手机转写。':
+      'About 241 MB. After installation, your phone will transcribe speech when system recognition is unavailable.',
+  '下载离线模型': 'Download offline model',
+  '下载失败，请检查网络后重试': 'Download failed. Check your connection and try again.',
+  '离线语音暂时不可用': 'Offline voice is unavailable',
+  '语音输入': 'Voice input',
+  '取消语音输入': 'Cancel voice input',
+  '正在打开麦克风': 'Opening microphone',
+  '正在聆听': 'Listening',
+  '继续语音输入': 'Resume voice input',
+  '语音输入已暂停': 'Voice input paused',
+  '正在转写': 'Transcribing',
+  '请在系统设置中允许麦克风和语音识别':
+      'Allow microphone and speech recognition in system settings',
+  '没听清，请再说一次': 'No speech recognized. Try again.',
+  '系统语音识别暂时不可用': 'System speech recognition is unavailable',
   '无法导入备份': 'Could not import backup',
   '数据包已卸载': 'Data pack removed',
   '数据包已导入': 'Data pack imported',
@@ -97,6 +115,11 @@ const _english = <String, String>{
   '无法保存引导进度': 'Could not save setup progress',
   '导入完成': 'Import complete',
   '浏览数据': 'Browse data',
+  '更新数据包': 'Update pack',
+  '搜索英文或常见中文名称': 'Search in English or common Chinese names',
+  '上一页': 'Previous page',
+  '下一页': 'Next page',
+  '示范图加载失败': 'Could not load demonstration image',
   '无法读取数据包状态': 'Could not load data packs',
   '卸载': 'Uninstall',
   '下载并安装': 'Download and install',
@@ -446,6 +469,24 @@ String _englishDynamic(String value) {
 }
 
 const _traditional = <String, String>{
+  '离线语音': '離線語音',
+  '离线模型已安装': '離線模型已安裝',
+  '下载约 241 MB。安装后，系统语音不可用时将自动使用手机转写。':
+      '下載約 241 MB。安裝後，系統語音無法使用時將自動使用手機轉寫。',
+  '下载离线模型': '下載離線模型',
+  '下载失败，请检查网络后重试': '下載失敗，請檢查網路後再試一次',
+  '离线语音暂时不可用': '離線語音暫時無法使用',
+  '语音输入': '語音輸入',
+  '取消语音输入': '取消語音輸入',
+  '正在打开麦克风': '正在開啟麥克風',
+  '正在聆听': '正在聆聽',
+  '继续语音输入': '繼續語音輸入',
+  '语音输入已暂停': '語音輸入已暫停',
+  '正在转写': '正在轉寫',
+  '请在系统设置中允许麦克风和语音识别':
+      '請在系統設定中允許麥克風與語音辨識',
+  '没听清，请再说一次': '沒聽清楚，請再說一次',
+  '系统语音识别暂时不可用': '系統語音辨識暫時無法使用',
   '会话标题': '對話標題',
   '编辑标题': '編輯標題',
   '摄入方案': '攝取方案',

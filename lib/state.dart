@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -42,23 +44,42 @@ final chatProvider = NotifierProvider<ChatController, ChatStatus>(ChatController
 
 class ChatController extends Notifier<ChatStatus> {
   CancelToken? _cancel;
+  Completer<void>? _turnDone;
+  int _replacement = 0;
 
   @override
   ChatStatus build() {
-    ref.onDispose(() => _cancel?.cancel());
+    ref.onDispose(stop);
     return const ChatStatus();
   }
 
   void stop() {
+    _replacement++;
     _cancel?.cancel();
   }
 
-  Future<void> send(String text, AiConfig config, {required String thread, List<String> imageDataUrls = const []}) async {
+  Future<void> send(String text, AiConfig config, {
+    required String thread,
+    List<String> imageDataUrls = const [],
+    bool interrupt = false,
+  }) async {
     final input = text.trim();
-    if (state.busy || (input.isEmpty && imageDataUrls.isEmpty)) return;
-    state = ChatStatus(busy: true, thread: thread);
+    if (input.isEmpty && imageDataUrls.isEmpty) return;
+    final now = DateTime.now();
+    final previous = _turnDone;
+    if (previous != null) {
+      if (!interrupt || state.thread != thread) return;
+      final replacement = ++_replacement;
+      _cancel?.cancel();
+      // Let the previous turn finish any journal write before reading history.
+      await previous.future;
+      if (replacement != _replacement) return;
+    }
+    final done = Completer<void>();
+    _turnDone = done;
     final token = CancelToken();
     _cancel = token;
+    state = ChatStatus(busy: true, thread: thread);
     final store = ref.read(storeProvider);
     try {
       final journal = await store.readJournal();
@@ -73,23 +94,30 @@ class ChatController extends Notifier<ChatStatus> {
       await store.addMessage(Message(newId(), 'user', loggedInput, thread: thread));
       ref.invalidate(journalProvider);
       if (needsTitle && input.isNotEmpty && !token.isCancelled) {
-        final title = await _generateTitle(api, config, input, language, token);
+        final title = await Future.any<String?>([
+          _generateTitle(api, config, input, language, token),
+          token.whenCancel.then((_) => null),
+        ]);
         if (title != null && !token.isCancelled) {
           await store.renameConversation(thread, title);
           ref.invalidate(journalProvider);
         }
       }
       if (token.isCancelled) return;
-      final now = DateTime.now();
       final day = dayKey(now);
-      final reply = await runAgentTurn(
-        api: api, store: store, journal: journal, config: config,
-        thread: thread, day: day, text: input, imageDataUrls: imageDataUrls, token: token,
-        replyLanguage: language.promptName,
-        onText: (delta) {
-        if (!token.isCancelled) state = ChatStatus(busy: true, text: delta, thread: thread);
-      });
-      if (token.isCancelled) return;
+      final reply = await Future.any([
+        runAgentTurn(
+          api: api, store: store, journal: journal, config: config,
+          thread: thread, day: day, text: input, imageDataUrls: imageDataUrls, token: token,
+          replyLanguage: language.promptName,
+          localHour: now.hour,
+          onText: (delta) {
+            if (!token.isCancelled) state = ChatStatus(busy: true, text: delta, thread: thread);
+          },
+        ),
+        token.whenCancel.then((_) => null),
+      ]);
+      if (reply == null || token.isCancelled) return;
       final drafts = <Entry>[];
       for (final call in reply.drafts) {
         try {
@@ -108,10 +136,12 @@ class ChatController extends Notifier<ChatStatus> {
         ].join('\n\n'), thread: thread));
       } else {
         for (final draft in reply.settingsDrafts) {
+          if (token.isCancelled) return;
           await store.addMessage(Message(newId(), 'assistant', drafts.isEmpty ? replyText : '',
             settingsDraft: draft, thread: thread));
         }
         for (var index = 0; index < drafts.length; index++) {
+          if (token.isCancelled) return;
           await store.addMessage(Message(newId(), 'assistant',
             index == 0
                 ? [if (replyText.isNotEmpty) replyText, if (dropped) '部分记录需补充信息后重试。'].join('\n\n')
@@ -129,6 +159,8 @@ class ChatController extends Notifier<ChatStatus> {
       state = token.isCancelled ? const ChatStatus() : ChatStatus(error: message, thread: thread);
     } finally {
       _cancel = null;
+      _turnDone = null;
+      done.complete();
       if (state.busy) state = const ChatStatus();
       ref.invalidate(journalProvider);
     }
@@ -190,9 +222,10 @@ Future<Entry> _draftFromCall(JournalStore store, Map<String, dynamic> call) asyn
     data['foods'] = await Future.wait(foods.map((raw) async {
       final food = object(raw);
       final matchedName = food['usdaName'];
+      final source = food['usdaSource'];
       final grams = food['grams'];
       final exact = matchedName is String && grams is num && grams.isFinite && grams > 0 && grams <= 5000
-          ? await store.findFood(matchedName)
+          ? await store.findFood(matchedName, source: source is String ? source : null)
           : null;
       return {
         ...food,

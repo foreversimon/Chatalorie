@@ -31,17 +31,19 @@ class RecordsPage extends ConsumerStatefulWidget {
 
 class _RecordsPageState extends ConsumerState<RecordsPage> {
   DateTime _date = DateTime.now();
+  String? _error;
 
   Future<void> _edit({Entry? old, String? kind}) async {
     final type = old?.kind ?? kind ?? await chooseEntryType(context);
     if (type == null || !mounted) return;
     final entry = await editEntry(context, entry: old, kind: type, day: dayKey(_date));
     if (entry == null || !mounted) return;
+    setState(() => _error = null);
     try {
       await ref.read(storeProvider).saveEntry(entry);
       if (mounted) ref.invalidate(journalProvider);
     } catch (_) {
-      if (mounted) notify(context, '保存失败');
+      if (mounted) setState(() => _error = '保存失败');
     }
   }
 
@@ -56,11 +58,12 @@ class _RecordsPageState extends ConsumerState<RecordsPage> {
       ],
     ));
     if (confirmed != true || !mounted) return;
+    setState(() => _error = null);
     try {
       await ref.read(storeProvider).deleteEntry(entry.id);
       if (mounted) ref.invalidate(journalProvider);
     } catch (_) {
-      if (mounted) notify(context, '删除失败');
+      if (mounted) setState(() => _error = '删除失败');
     }
   }
 
@@ -76,7 +79,10 @@ class _RecordsPageState extends ConsumerState<RecordsPage> {
         _RecordCalendar(
           selected: _date,
           recorded: journal.entries.map((entry) => entry.day).toSet(),
-          onSelected: (date) => setState(() => _date = date),
+          onSelected: (date) => setState(() {
+            _date = date;
+            _error = null;
+          }),
         ),
         const SizedBox(height: 12),
         AnimatedSwitcher(
@@ -104,6 +110,7 @@ class _RecordsPageState extends ConsumerState<RecordsPage> {
               ]),
             ])),
             const SizedBox(height: 12),
+            if (_error case final error?) InlineActionError(error),
             _EntryGroups(entries: entries, edit: (entry) => _edit(old: entry), delete: _delete),
           ]),
         ),
@@ -591,29 +598,57 @@ class EntryDetails extends StatelessWidget {
   const EntryDetails({super.key, required this.entry});
   final Entry entry;
 
+  static const _nutrients = {'protein': '蛋白质', 'carbs': '碳水', 'fat': '脂肪'};
+
+  Widget _macroGrams(BuildContext context, num? Function(String) grams) => Wrap(
+    spacing: 12,
+    runSpacing: 2,
+    children: [
+      for (final nutrient in _nutrients.entries)
+        AppText(
+          '${nutrient.value} ${switch (grams(nutrient.key)) {
+            final num value => '${amount(value)} g',
+            null => '—',
+          }}',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+    ],
+  );
+
   @override
-  Widget build(BuildContext context) => switch (entry.kind) {
-    'meal' => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      for (final food in entry.foods)
-        Padding(padding: const EdgeInsets.only(bottom: 10), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Expanded(child: Text('${food['name']} · ${food['portion']}')),
-            const SizedBox(width: 8),
-            Text('${amount(food['kcal'] as num)} kcal', style: const TextStyle(fontFeatures: numFeatures, fontWeight: FontWeight.w600)),
-          ]),
-          Text(food['source'] as String, style: Theme.of(context).textTheme.bodySmall),
-        ])),
-      Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(color: accent.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(99)),
-        child: AppText('${entry.isEstimate ? '估算合计' : '合计'} ${amount(entry.calories)} kcal',
-          style: const TextStyle(color: accent, fontWeight: FontWeight.w600)),
-      ),
-    ]),
-    'workout' => AppText('${entry.data['sets']} 组 × ${entry.data['reps']} 次 · '
-      '${entry.data['mode'] == 'bodyweight' ? '自重' : '${weightModes[entry.data['mode']]} ${amount(entry.kg)} kg'}'),
-    _ => AppText('体重 ${amount(entry.kg)} kg'),
-  };
+  Widget build(BuildContext context) {
+    final foods = entry.foods;
+    return switch (entry.kind) {
+      'meal' => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        for (final food in foods)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(child: Text('${food['name']} · ${food['portion']}')),
+                const SizedBox(width: 8),
+                Text('${amount(food['kcal'] as num)} kcal',
+                  style: const TextStyle(fontFeatures: numFeatures, fontWeight: FontWeight.w600)),
+              ]),
+              _macroGrams(context, (key) => food[key] as num?),
+              Text(food['source'] as String, style: Theme.of(context).textTheme.bodySmall),
+            ]),
+          ),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          decoration: BoxDecoration(color: accent.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(99)),
+          child: AppText('${entry.isEstimate ? '估算合计' : '合计'} ${amount(entry.calories)} kcal',
+            style: const TextStyle(color: accent, fontWeight: FontWeight.w600)),
+        ),
+        const SizedBox(height: 5),
+        _macroGrams(context, (key) =>
+          foods.every((food) => food[key] is num) ? entry.macro(key) : null),
+      ]),
+      'workout' => AppText('${entry.data['sets']} 组 × ${entry.data['reps']} 次 · '
+        '${entry.data['mode'] == 'bodyweight' ? '自重' : '${weightModes[entry.data['mode']]} ${amount(entry.kg)} kg'}'),
+      _ => AppText('体重 ${amount(entry.kg)} kg'),
+    };
+  }
 }
 
 List<String> _week(DateTime end) => List.generate(7,
@@ -621,6 +656,7 @@ List<String> _week(DateTime end) => List.generate(7,
 
 const _chartDuration = Duration(milliseconds: 700);
 const _chartCurve = Curves.easeOutCubic;
+const _chartTooltipStyle = TextStyle(color: ink, fontSize: 12, fontFamily: appFontFamily);
 
 class _ChartCard extends StatelessWidget {
   const _ChartCard({required this.title, required this.child, this.legend = const []});
@@ -700,7 +736,7 @@ class _VolumeChart extends StatelessWidget {
             ]),
           ],
           barTouchData: _tooltip((group, rodIndex, rod) => points[group.x] == null ? null
-              : BarTooltipItem('${amount(rod.toY)} kg × 次', const TextStyle(color: ink, fontSize: 12))),
+              : BarTooltipItem('${amount(rod.toY)} kg × 次', _chartTooltipStyle)),
           titlesData: _titles((index) => days[index].substring(5).replaceFirst('-', '/'), days.length,
             top: (index) => points[index] == null ? '0' : points[index]!.round().toString()),
           borderData: FlBorderData(show: false), gridData: const FlGridData(show: false),
@@ -761,7 +797,7 @@ class _MacroChart extends StatelessWidget {
             return BarTooltipItem([
               for (final nutrient in nutrients)
                 if (day[nutrient.key] case final grams?) '${nutrient.label} ${amount(grams)} g',
-            ].join('\n'), const TextStyle(color: ink, fontSize: 12));
+            ].join('\n'), _chartTooltipStyle);
           }),
           titlesData: _titles((index) => days[index].substring(5).replaceFirst('-', '/'), days.length,
             top: (index) => values[index].isEmpty ? '' : total(values[index]).round().toString()),
@@ -834,7 +870,7 @@ class _WeightChart extends StatelessWidget {
                 lineTouchData: LineTouchData(touchTooltipData: LineTouchTooltipData(
                   getTooltipColor: (_) => raised,
                   getTooltipItems: (spots) => [for (final spot in spots)
-                    LineTooltipItem('${amount(spot.y)} kg', const TextStyle(color: ink, fontSize: 12))],
+                    LineTooltipItem('${amount(spot.y)} kg', _chartTooltipStyle)],
                 )),
                 titlesData: _titles((index) => points[index].day.substring(5).replaceFirst('-', '/'), points.length,
                   top: (index) => amount(points[index].kg)),

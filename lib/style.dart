@@ -22,9 +22,7 @@ const carbsColor = amber;
 const fatColor = violet;
 
 const compactPhoneWidth = 400.0;
-const _fontFallback = [
-  'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei',
-];
+const appFontFamily = 'Source Han Sans SC';
 
 /// Tabular numbers keep animated counters from jittering.
 const numFeatures = [FontFeature.tabularFigures()];
@@ -57,6 +55,7 @@ ThemeData appTheme({bool compact = false}) {
   final pill = RoundedRectangleBorder(borderRadius: BorderRadius.circular(999));
   final inputBorder = OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none);
   final base = ThemeData(
+    fontFamily: appFontFamily,
     colorScheme: colors,
     scaffoldBackgroundColor: canvas,
     useMaterial3: true,
@@ -85,7 +84,7 @@ ThemeData appTheme({bool compact = false}) {
     filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(
       backgroundColor: accent, foregroundColor: onAccent, disabledBackgroundColor: raised,
       minimumSize: const Size(64, 48), shape: pill,
-      textStyle: const TextStyle(fontWeight: FontWeight.w700, fontFamilyFallback: _fontFallback),
+      textStyle: const TextStyle(fontWeight: FontWeight.w700, fontFamily: appFontFamily),
     )),
     outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(
       foregroundColor: ink, backgroundColor: raised, side: BorderSide.none,
@@ -120,7 +119,7 @@ ThemeData appTheme({bool compact = false}) {
       floatingLabelStyle: WidgetStateTextStyle.resolveWith((states) => TextStyle(
         height: 1.5,
         leadingDistribution: TextLeadingDistribution.even,
-        fontFamilyFallback: _fontFallback,
+        fontFamily: appFontFamily,
         color: states.contains(WidgetState.error) ? colors.error
             : states.contains(WidgetState.focused) ? accent : muted,
       )),
@@ -133,7 +132,7 @@ ThemeData appTheme({bool compact = false}) {
         borderSide: const BorderSide(color: accent, width: 1.4)),
     ),
   );
-  final text = base.textTheme.apply(fontFamilyFallback: _fontFallback, bodyColor: ink, displayColor: ink);
+  final text = base.textTheme.apply(bodyColor: ink, displayColor: ink);
   return base.copyWith(textTheme: text.copyWith(
     bodyLarge: text.bodyLarge?.copyWith(fontSize: compact ? 14 : 16, height: compact ? 1.35 : 1.45, letterSpacing: 0.1, fontWeight: FontWeight.w400),
     bodyMedium: text.bodyMedium?.copyWith(fontSize: compact ? 14 : 15, height: compact ? 1.35 : 1.45, letterSpacing: 0.1, fontWeight: FontWeight.w400),
@@ -182,10 +181,18 @@ class Tile extends StatelessWidget {
   );
 }
 
-void notify(BuildContext context, String message) {
-  ScaffoldMessenger.of(context)
-    ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: AppText(message)));
+class InlineActionError extends StatelessWidget {
+  const InlineActionError(this.message, {super.key});
+  final String message;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    liveRegion: true,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: AppText(message, style: const TextStyle(color: amber)),
+    ),
+  );
 }
 
 class ContentColumn extends StatelessWidget {

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:chatalorie/ai.dart';
 import 'package:chatalorie/chat_agent.dart';
@@ -6,6 +7,7 @@ import 'package:chatalorie/chat_context.dart';
 import 'package:chatalorie/journal_query.dart';
 import 'package:chatalorie/models.dart';
 import 'package:chatalorie/nutrition.dart';
+import 'package:chatalorie/packs.dart';
 import 'package:chatalorie/store.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -23,7 +25,9 @@ final meal = Entry(
 );
 
 class _AgentApi extends AiApi {
-  _AgentApi() : super(Dio());
+  _AgentApi({this.reply, this.firstReply}) : super(Dio());
+  final AiReply? reply;
+  final AiReply? firstReply;
   final requests = <List<Map<String, Object?>>>[];
   @override
   Future<AiReply> chat(
@@ -34,8 +38,9 @@ class _AgentApi extends AiApi {
     bool useTools = true,
   }) async {
     requests.add(List.of(messages));
+    if (reply case final reply?) return reply;
     if (requests.length == 1) {
-      return const AiReply('', [
+      return firstReply ?? const AiReply('', [
         AiToolCall('lookup-1', 'query_journal', '{"start_day":"2026-11-25"}'),
       ]);
     }
@@ -46,6 +51,39 @@ class _AgentApi extends AiApi {
 class _AgentStore extends JournalStore {
   @override
   Future<String?> setting(String key) async => null;
+}
+
+class _PackStore extends _AgentStore {
+  _PackStore({required bool legacy}) : _rows = parseExercises(
+    Uint8List.fromList(utf8.encode(payload)),
+  ) {
+    if (legacy) _rows.single.remove('images');
+  }
+
+  static const payload = '''[
+    {"name":"Alternate Heel Touchers","equipment":"body only",
+     "primaryMuscles":["abdominals"],"instructions":["Touch your right heel."],
+     "images":["Alternate_Heel_Touchers/0.jpg","Alternate_Heel_Touchers/1.jpg"]}
+  ]''';
+  var upgrades = 0;
+  List<Map<String, dynamic>> _rows;
+
+  @override
+  Future<void> replacePack(String id, List<Map<String, dynamic>> items,
+      {bool upgradeLegacyExercise = false}) async {
+    expect(id, 'exercise');
+    expect(upgradeLegacyExercise, isTrue);
+    upgrades++;
+    _rows = items;
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> searchPack(String pack, String term,
+      {int limit = 20, int offset = 0}) async {
+    expect(pack, 'exercise');
+    expect(term, 'Alternate Heel Touchers');
+    return _rows;
+  }
 }
 
 class _SettingsApi extends AiApi {
@@ -72,6 +110,43 @@ class _SettingsApi extends AiApi {
 }
 
 void main() {
+  for (final legacy in [false, true]) {
+    test('agent attaches exercise photos automatically (legacy pack: $legacy)', () async {
+    final store = _PackStore(legacy: legacy);
+    final api = _AgentApi(firstReply: const AiReply('', [
+      AiToolCall('exercise-lookup', 'search_data_pack',
+        '{"pack":"exercise","query":"Alternate Heel Touchers"}'),
+    ]));
+    var downloads = 0;
+    api.dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+      downloads++;
+      expect(options.uri.toString(), dataPacks.last.url);
+      handler.resolve(Response(requestOptions: options,
+        data: ResponseBody.fromString(_PackStore.payload, 200)));
+    }));
+    final reply = await runAgentTurn(
+      api: api, store: store, journal: const Journal(),
+      config: const AiConfig('custom', 'https://example.invalid', 'test', 'test', true),
+      thread: 'test', day: '2026-11-27', text: 'Alternate Heel Touchers 怎么做？',
+      token: CancelToken(), onText: (_) {},
+    );
+    final tool = api.requests.last.last;
+    expect(tool['tool_call_id'], 'exercise-lookup');
+    final match = (jsonDecode(tool['content'] as String)['matches'] as List).single as Map;
+    expect(match['name'], 'Alternate Heel Touchers');
+    expect(match['images_attached_by_app'], isTrue);
+    final urls = [for (final index in [0, 1])
+      'https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/exercises/Alternate_Heel_Touchers/$index.jpg'];
+    expect(match['image_urls'], urls);
+    for (final url in urls) {
+      expect(reply.text, contains('](<$url>)'));
+    }
+    expect(downloads, legacy ? 1 : 0);
+    expect(store.upgrades, downloads);
+    expect(isExerciseImage(Uri.parse('https://example.invalid/exercises/Dumbbell_Bench_Press/0.jpg')), isFalse);
+    });
+  }
+
   test(
     'agent settings edits produce reviewable drafts without persisting changes',
     () async {
@@ -261,5 +336,32 @@ void main() {
     expect((content[1] as Map)['image_url'], {'url': 'data:image/jpeg;base64,AAA'});
     expect((content[2] as Map)['image_url'], {'url': 'data:image/png;base64,BBB'});
     expect((content[3] as Map)['image_url'], {'url': 'data:image/webp;base64,CCC'});
+  });
+
+  test('uncaptioned food photos default to the local date and meal', () async {
+    for (final (hour, expectedMeal) in [
+      (4, 'snack'), (5, 'breakfast'), (11, 'lunch'), (14, 'snack'),
+      (17, 'dinner'), (21, 'snack'),
+    ]) {
+      final api = _AgentApi(reply: const AiReply('', [
+        AiToolCall('meal-1', 'draft_record', '{"kind":"meal","day":"2026-11-26"}'),
+      ]));
+      final reply = await runAgentTurn(
+        api: api,
+        store: _AgentStore(),
+        journal: const Journal(),
+        config: const AiConfig('custom', 'https://example.invalid', 'test', 'test', true),
+        thread: 'photos',
+        day: '2026-11-27',
+        localHour: hour,
+        text: '',
+        imageDataUrls: const ['data:image/jpeg;base64,AAA'],
+        token: CancelToken(),
+        onText: (_) {},
+      );
+      expect(api.requests.single.first['content'], contains('（$expectedMeal）'));
+      expect(reply.drafts.single['day'], '2026-11-27');
+      expect(reply.drafts.single['meal'], expectedMeal);
+    }
   });
 }

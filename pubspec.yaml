@@ -22,13 +22,20 @@ dependencies:
   image_picker: ^1.2.0
   share_plus: ^10.1.4
   archive: ^4.0.7
+  crypto: ^3.0.7
+  sherpa_onnx: 2.0.3
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^5.0.0
 flutter:
   uses-material-design: true
+  fonts:
+    - family: Source Han Sans SC
+      fonts:
+        - asset: assets/fonts/SourceHanSansSC-VF.ttf
   assets:
+    - assets/fonts/LICENSE.txt
     - assets/skills/diet/SKILL.md
     - assets/skills/workout/SKILL.md
     - assets/skills/weight/SKILL.md

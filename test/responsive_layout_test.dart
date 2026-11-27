@@ -1,5 +1,11 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
 import 'package:chatalorie/ai.dart';
 import 'package:chatalorie/chat.dart';
+import 'package:chatalorie/chat_voice.dart';
 import 'package:chatalorie/config_form.dart';
 import 'package:chatalorie/editor.dart';
 import 'package:chatalorie/intake_plans.dart';
@@ -8,17 +14,81 @@ import 'package:chatalorie/main.dart';
 import 'package:chatalorie/models.dart';
 import 'package:chatalorie/nutrition.dart';
 import 'package:chatalorie/onboarding.dart';
+import 'package:chatalorie/offline_voice.dart';
 import 'package:chatalorie/records.dart';
+import 'package:chatalorie/settings.dart';
 import 'package:chatalorie/settings_draft.dart';
 import 'package:chatalorie/state.dart';
 import 'package:chatalorie/store.dart';
 import 'package:chatalorie/style.dart';
+import 'package:chatalorie/voice_model.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:dio/dio.dart';
 
 void main() {
+  testWidgets('assistant replies render official exercise images inline', (tester) async {
+    const imageUrl = 'https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/exercises/Air_Bike/0.jpg';
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        configProvider.overrideWith((ref) async => null),
+        journalProvider.overrideWith((ref) async => const Journal(messages: [
+          Message('demo', 'assistant', '![动作示范](<$imageUrl>)'),
+        ])),
+      ],
+      child: MaterialApp(home: Scaffold(body: ChatPage(onSetup: () {}))),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.byWidgetPredicate((widget) =>
+        widget is Image && widget.image is NetworkImage &&
+        (widget.image as NetworkImage).url == imageUrl), findsOneWidget);
+  });
+
+  testWidgets('installed data pack opens with browsable results', (tester) async {
+    final store = _BrowsePackStore();
+    await tester.pumpWidget(ProviderScope(
+      overrides: [storeProvider.overrideWithValue(store)],
+      child: const MaterialApp(home: Scaffold(body: PacksPage())),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('浏览数据'));
+    await tester.pumpAndSettle();
+    expect(store.terms, ['']);
+    expect(find.text('Rice, white'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '白米饭');
+    await tester.pumpAndSettle();
+    expect(store.terms, ['', '白米饭']);
+  });
+
+  testWidgets('meal card shows per-food grams and complete totals', (tester) async {
+    final entry = Entry.fromJson({
+      'id': 'meal', 'kind': 'meal', 'day': '2026-11-27',
+      'data': {
+        'meal': 'breakfast',
+        'foods': [
+          {'name': '燕麦', 'portion': '30 g', 'kcal': 114, 'protein': 4,
+            'carbs': 20, 'fat': 2, 'source': 'AI 估算'},
+          {'name': '脱脂牛奶', 'portion': '250 ml', 'kcal': 85, 'protein': 8,
+            'fat': 0, 'source': 'AI 估算'},
+        ],
+      },
+    });
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: Center(child: SizedBox(
+        width: 220,
+        child: EntryDetails(entry: entry),
+      ))),
+    ));
+    expect(find.text('蛋白质 4 g'), findsOneWidget);
+    expect(find.text('碳水 20 g'), findsOneWidget);
+    expect(find.text('脂肪 0 g'), findsOneWidget);
+    expect(find.text('蛋白质 12 g'), findsOneWidget);
+    expect(find.text('碳水 —'), findsNWidgets(2));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'records calendar defaults to a week and can expand to the month',
     (tester) async {
@@ -181,7 +251,7 @@ void main() {
       tester.getRect(input).bottom,
       lessThanOrEqualTo(tester.getRect(attach).top),
     );
-    expect(tester.getCenter(attach).dy, closeTo(tester.getCenter(send).dy, 1));
+    expect(tester.getCenter(attach).dy, closeTo(tester.getCenter(find.byTooltip('语音输入')).dy, 1));
     await tester.enterText(find.byType(TextField), '练完腿以后怎么安排晚餐？');
     await tester.pumpAndSettle();
     final sendButton = find.descendant(
@@ -266,6 +336,199 @@ void main() {
     expect(store.messages, isEmpty);
     expect(store.titles, isEmpty);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('voice keeps listening, attaches photos and interrupts a reply', (
+    tester,
+  ) async {
+    const channel = MethodChannel('chatalorie/chat_voice');
+    const codec = StandardMethodCodec();
+    final messenger = tester.binding.defaultBinaryMessenger;
+    late int session;
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      if (call.method == 'start') session = call.arguments['session'] as int;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final fixture = Directory.systemTemp.createTempSync('chat-voice-photo');
+    addTearDown(() => fixture.deleteSync(recursive: true));
+    final photo = File('${fixture.path}/photo.png')..writeAsBytesSync(base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==',
+    ));
+    const picker = MethodChannel('plugins.flutter.io/image_picker');
+    messenger.setMockMethodCallHandler(picker, (call) async =>
+        call.method == 'pickMultiImage' ? [photo.path] : null);
+    addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
+
+    Future<void> event(String type, [Map<String, Object> fields = const {}, int? id]) async {
+      await messenger.handlePlatformMessage(
+        channel.name,
+        codec.encodeMethodCall(MethodCall('event', {
+          'session': id ?? session,
+          'type': type,
+          ...fields,
+        })),
+        (_) {},
+      );
+      await tester.pump();
+    }
+
+    final store = _SessionStore();
+    final api = _VoiceSessionApi();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          storeProvider.overrideWithValue(store),
+          apiProvider.overrideWithValue(api),
+          configProvider.overrideWith(
+            (ref) async => const AiConfig('test', 'https://example.com', 'model', 'key', true),
+          ),
+        ],
+        child: MaterialApp(theme: appTheme(), home: Scaffold(body: ChatPage(onSetup: () {}))),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final input = find.byType(TextField);
+    await tester.enterText(input, '保留的草稿');
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('发送'), findsOneWidget);
+    tester.widget<TextField>(input).focusNode!.unfocus();
+    await tester.pumpAndSettle();
+
+    final voice = find.byTooltip('语音输入');
+    final voiceButton = tester.widget<IconButton>(
+      find.byWidgetPredicate(
+        (widget) => widget is IconButton && widget.tooltip == '语音输入',
+      ),
+    );
+    expect(voiceButton.style?.backgroundColor?.resolve({}), accent);
+    await tester.tap(voice);
+    await tester.pump();
+    expect(input, findsNothing);
+    expect(find.byKey(const ValueKey('chat-voice-composer')), findsOneWidget);
+    await event('ready', {'clientEndpoint': true});
+    await event('partial', {'text': '今天练腿'});
+    await event('level', {'level': 0.7});
+    await tester.pump(const Duration(milliseconds: 960));
+    expect(calls, contains('finish'));
+    expect(api.turns, isEmpty);
+    await event('result', {'text': '今天练腿'});
+    final firstSession = session;
+    await tester.pump(const Duration(milliseconds: 300));
+    await event('result', {'text': '重复回调'}, firstSession);
+    expect(find.text('今天练腿'), findsOneWidget);
+    expect(api.turns, hasLength(1));
+    expect(api.firstToken!.isCancelled, isFalse);
+    expect(session, isNot(firstSession));
+
+    final composer = find.byKey(const ValueKey('chat-voice-composer'));
+    await tester.tap(find.byTooltip('添加到对话'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const ValueKey('chat-attachment-menu')), findsOneWidget);
+    expect(composer, findsOneWidget);
+    expect(find.text('拍照'), findsOneWidget);
+    await tester.tap(find.text('相册'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    final thumbnail = find.byType(Image);
+    for (var attempt = 0; attempt < 10 && thumbnail.evaluate().isEmpty; attempt++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(thumbnail, findsOneWidget);
+    expect(tester.getBottomLeft(thumbnail).dy, lessThan(tester.getTopLeft(composer).dy));
+    expect(api.firstToken!.isCancelled, isFalse);
+
+    await event('ready');
+    await event('partial', {'text': '看看这张照片'});
+    expect(api.firstToken!.isCancelled, isFalse);
+    await event('processing');
+    await event('result', {'text': '看看这张照片'});
+    expect(api.firstToken!.isCancelled, isTrue);
+    expect(api.turns, hasLength(2));
+    final content = api.turns.last.last['content'] as List;
+    expect(content.first, {'type': 'text', 'text': '看看这张照片'});
+    expect(content.last['type'], 'image_url');
+    api.firstReply.complete(const AiReply('旧回答不应该显示', []));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(composer, findsOneWidget);
+    expect(find.text('旧回答不应该显示'), findsNothing);
+    expect(find.text('重复回调'), findsNothing);
+
+    await tester.tap(find.byTooltip('取消语音输入'));
+    await tester.pump();
+    await event('result', {'text': '取消后的回调'});
+    await tester.pumpAndSettle();
+    expect(find.text('取消后的回调'), findsNothing);
+    expect(composer, findsNothing);
+    expect(tester.widget<TextField>(input).controller!.text, '保留的草稿');
+    expect(api.turns, hasLength(2));
+  });
+
+  testWidgets('unavailable system speech switches to offline only once', (
+    tester,
+  ) async {
+    const channel = MethodChannel('chatalorie/chat_voice');
+    const codec = StandardMethodCodec();
+    final messenger = tester.binding.defaultBinaryMessenger;
+    late int session;
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      session = call.arguments['session'] as int;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    Future<void> event(String type, [Map<String, Object> fields = const {}]) async {
+      await messenger.handlePlatformMessage(
+        channel.name,
+        codec.encodeMethodCall(MethodCall('event', {
+          'session': session,
+          'type': type,
+          ...fields,
+        })),
+        (_) {},
+      );
+      await tester.pump();
+    }
+
+    final results = <String>[];
+    final errors = <String>[];
+    late _TestOfflineVoice offline;
+    final voice = ChatVoice(
+      onResult: results.add,
+      onError: errors.add,
+      installedModel: () async => (model: 'model', tokens: 'tokens', vad: 'vad'),
+      offlineVoice: (onReady, onEvent) =>
+          offline = _TestOfflineVoice(onReady: onReady, onEvent: onEvent),
+    );
+    addTearDown(voice.dispose);
+
+    await voice.start('zh-CN');
+    await event('error', {'code': 'unavailable'});
+    expect(calls, ['start', 'cancel', 'startOffline']);
+    await event('result', {'text': '迟到的系统结果'});
+    await event('offlineReady');
+    await event('audio', {'pcm': Uint8List.fromList([0, 0])});
+    expect(offline.acceptedFrames, 1);
+    offline.onEvent('speech', null);
+    offline.onEvent('processing', null);
+    expect(voice.stage, ChatVoiceStage.transcribing);
+    offline.onEvent('result', '三组深蹲');
+    offline.onEvent('result', '重复结果');
+    expect(results, ['三组深蹲']);
+    expect(errors, isEmpty);
+
+    await voice.start('zh-CN');
+    await event('error', {'code': 'permission'});
+    expect(errors, ['permission']);
+    expect(calls.where((call) => call == 'startOffline'), hasLength(1));
   });
 
   testWidgets('chat settings proposals require tapping the confirmation card', (
@@ -514,6 +777,7 @@ void main() {
       expect(find.byType(TextField), findsOneWidget);
       final composer = _composer();
       final narrow = tester.element(composer);
+      expect(tester.widget<EditableText>(composer).style.fontFamily, appFontFamily);
       expect(Theme.of(narrow).textTheme.bodyLarge?.fontSize, 14);
       expect(Theme.of(narrow).textTheme.bodyLarge?.height, 1.35);
       final scaler = MediaQuery.textScalerOf(narrow);
@@ -521,6 +785,7 @@ void main() {
       tester.view.physicalSize = const Size(800, 640);
       await tester.pumpAndSettle();
       final wide = tester.element(composer);
+      expect(Theme.of(wide).textTheme.bodyLarge?.fontFamily, appFontFamily);
       expect(Theme.of(wide).textTheme.bodyLarge?.fontSize, 16);
       expect(MediaQuery.textScalerOf(wide), scaler);
       expect(tester.takeException(), isNull);
@@ -905,6 +1170,32 @@ void main() {
   });
 }
 
+class _BrowsePackStore extends JournalStore {
+  final terms = <String>[];
+
+  @override
+  Future<Set<String>> installedPacks() async => {'usda'};
+
+  @override
+  Future<List<Map<String, dynamic>>> searchPack(String pack, String term,
+      {int limit = 20, int offset = 0}) async {
+    terms.add(term);
+    return [{'name': 'Rice, white', 'kcal': 130.0}];
+  }
+}
+
+class _TestOfflineVoice extends OfflineVoice {
+  _TestOfflineVoice({required super.onReady, required super.onEvent});
+
+  int acceptedFrames = 0;
+
+  @override
+  Future<void> start(VoiceModelFiles files) async => onReady();
+
+  @override
+  void accept(Uint8List pcm) => acceptedFrames++;
+}
+
 class _SessionStore extends JournalStore {
   final messages = <Message>[];
   final titles = <String, String>{};
@@ -928,6 +1219,31 @@ class _SessionStore extends JournalStore {
   Future<void> clearChat(String thread) async {
     messages.removeWhere((message) => message.thread == thread);
     titles.remove(thread);
+  }
+}
+
+class _VoiceSessionApi extends AiApi {
+  _VoiceSessionApi() : super(Dio());
+
+  final turns = <List<Map<String, Object?>>>[];
+  final firstReply = Completer<AiReply>();
+  CancelToken? firstToken;
+
+  @override
+  Future<AiReply> chat(
+    AiConfig config,
+    List<Map<String, Object?>> messages,
+    CancelToken token,
+    void Function(String) onText, {
+    bool useTools = true,
+  }) async {
+    if (!useTools) return const AiReply('训练问题', []);
+    turns.add(List.of(messages));
+    if (turns.length == 1) {
+      firstToken = token;
+      return firstReply.future;
+    }
+    return const AiReply('新的回答', []);
   }
 }
 

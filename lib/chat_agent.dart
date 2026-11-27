@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
@@ -7,6 +8,7 @@ import 'chat_context.dart';
 import 'chat_skills.dart';
 import 'journal_query.dart';
 import 'models.dart';
+import 'packs.dart';
 import 'store.dart';
 import 'settings_draft.dart';
 
@@ -29,8 +31,18 @@ Future<AgentTurn> runAgentTurn({
   required void Function(String text) onText,
   List<String> imageDataUrls = const [],
   String replyLanguage = 'Simplified Chinese',
+  int? localHour,
 }) async {
   final history = journal.conversation(thread);
+  final photoOnly = text.trim().isEmpty && imageDataUrls.isNotEmpty;
+  final photoMeal = photoOnly
+      ? switch (localHour ?? DateTime.now().hour) {
+          >= 5 && < 11 => 'breakfast',
+          >= 11 && < 14 => 'lunch',
+          >= 17 && < 21 => 'dinner',
+          _ => 'snack',
+        }
+      : null;
   // A short reply to a skill's clarification should keep using that skill.
   final latestUser = history.reversed
       .where((message) => message.role == 'user')
@@ -42,8 +54,16 @@ Future<AgentTurn> runAgentTurn({
               .any((message) => message.draft != null)
       ? null
       : ChatSkill.fromText(latestUser.text);
-  final skill = ChatSkill.fromText(text) ?? previousSkill;
-  final prompt = '${systemPrompt(day)}\nReply in $replyLanguage unless the user asks for another language.';
+  final skill = photoOnly ? null : ChatSkill.fromText(text) ?? previousSkill;
+  final prompt = [
+    systemPrompt(day),
+    if (photoMeal != null)
+      '本轮用户只发送了照片。若照片里明显是待食用或已经食用的食物或饮料，视为记饮食请求，'
+          '把照片中这餐的食物汇总到一张 $day 的${mealLabels[photoMeal]}（$photoMeal）待确认草稿，调用 draft_record。'
+          '无需询问日期或餐次，按可见内容估算份量和营养，并说明主要估算假设。'
+          '若照片没有可辨认的食物或饮料，正常回应，不生成记录草稿。',
+    'Reply in $replyLanguage unless the user asks for another language.',
+  ].join('\n');
   final skillInstruction = skill == null ? '' : await skill.instruction();
   final current = <String, Object?>{
     'role': 'user',
@@ -67,7 +87,7 @@ Future<AgentTurn> runAgentTurn({
     history,
     requestTokens:
         estimateTokens('$prompt\n$skillInstruction\n$text') +
-        (config.tools ? 1100 : 0) +
+        (config.tools ? 1350 : 0) +
         1200 * imageDataUrls.length,
     previous: previous,
     summarize: (oldSummary, transcript) async {
@@ -118,9 +138,22 @@ Future<AgentTurn> runAgentTurn({
 
   final drafts = <Map<String, dynamic>>[];
   final settingsDrafts = <SettingsDraft>[];
+  final exercisePhotos = <Uri, String>{};
+  Future<void>? exerciseRefresh;
+
+  String withExercisePhotos(String text) {
+    final missing = exercisePhotos.entries.where((photo) => !text.contains(photo.key.toString()));
+    return [
+      if (text.isNotEmpty) text,
+      for (final photo in missing)
+        '![${photo.value.replaceAll(RegExp(r"[\[\]\\]"), '')} · Free Exercise DB](<${photo.key}>)',
+    ].join('\n\n');
+  }
+
   var rejected = false;
   var queries = 0;
   for (var step = 0; step <= 4; step++) {
+    if (token.isCancelled) throw token.cancelError!;
     final canUseTools = config.tools && step < 4;
     final reply = await api.chat(
       config,
@@ -129,16 +162,17 @@ Future<AgentTurn> runAgentTurn({
       onText,
       useTools: canUseTools,
     );
+    if (token.isCancelled) throw token.cancelError!;
     if (!canUseTools || reply.toolCalls.isEmpty) {
       return (
-        text: reply.text,
+        text: withExercisePhotos(reply.text),
         drafts: drafts,
         settingsDrafts: settingsDrafts,
         rejected: rejected,
       );
     }
     final hasQuery = reply.toolCalls.any(
-      (call) => call.name == 'query_journal' || call.name == 'query_settings',
+      (call) => const {'query_journal', 'query_settings', 'search_data_pack'}.contains(call.name),
     );
     final results = <Map<String, Object?>>[];
     for (final call in reply.toolCalls) {
@@ -148,9 +182,12 @@ Future<AgentTurn> runAgentTurn({
           final args = call.arguments;
           final accepted =
               drafts.length < 8 &&
+              (!photoOnly || args['kind'] == 'meal') &&
               (skill == null || args['kind'] == skill.kind);
           if (accepted) {
-            drafts.add(args);
+            drafts.add(photoMeal == null
+                ? args
+                : {...args, 'day': day, 'meal': photoMeal});
             result = {'status': 'draft_waiting_for_user_confirmation'};
           } else {
             rejected = true;
@@ -159,6 +196,11 @@ Future<AgentTurn> runAgentTurn({
         } else if (call.name == 'query_journal') {
           result = queries++ < 4
               ? queryJournal(journal, call.arguments)
+              : {'error': '本轮查询次数达到上限，请根据已返回的结果回答'};
+        } else if (call.name == 'search_data_pack') {
+          result = queries++ < 4
+              ? await _searchDataPack(store, call.arguments, exercisePhotos, () =>
+                  exerciseRefresh ??= _refreshExercisePack(api.dio, store, token))
               : {'error': '本轮查询次数达到上限，请根据已返回的结果回答'};
         } else if (call.name == 'query_settings') {
           result = queries++ >= 4
@@ -196,7 +238,7 @@ Future<AgentTurn> runAgentTurn({
     }
     if (!hasQuery)
       return (
-        text: reply.text,
+        text: withExercisePhotos(reply.text),
         drafts: drafts,
         settingsDrafts: settingsDrafts,
         rejected: rejected,
@@ -210,4 +252,65 @@ Future<AgentTurn> runAgentTurn({
     onText('');
   }
   throw StateError('Unreachable agent turn');
+}
+
+Future<void> _refreshExercisePack(Dio dio, JournalStore store, CancelToken turn) async {
+  final cancel = CancelToken();
+  unawaited(turn.whenCancel.then((_) => cancel.cancel()));
+  try {
+    final pack = dataPacks.firstWhere((pack) => pack.category == PackCategory.exercise);
+    final rows = await downloadPack(dio, pack, cancelToken: cancel).timeout(
+      const Duration(seconds: 8),
+    );
+    if (!turn.isCancelled) await store.replacePack(pack.id, rows, upgradeLegacyExercise: true);
+  } on DioException {
+    if (turn.isCancelled) throw turn.cancelError!;
+  } on FormatException {
+    // Keep the installed text if the upstream format changes.
+  } on TimeoutException {
+    cancel.cancel();
+  }
+}
+
+Future<Map<String, Object?>> _searchDataPack(
+    JournalStore store, Map<String, dynamic> args, Map<Uri, String> exercisePhotos,
+    Future<void> Function() refreshExercisePack) async {
+  final pack = args['pack'];
+  if (pack != 'usda' && pack != 'exercise') {
+    return {'error': '未知数据包'};
+  }
+  final query = requiredText(args['query'], '搜索关键词');
+  var rows = await store.searchPack(pack as String, query, limit: 5);
+  if (pack == 'exercise' && rows.any((row) => !row.containsKey('images'))) {
+    await refreshExercisePack();
+    rows = await store.searchPack(pack, query, limit: 5);
+  }
+  if (pack == 'exercise') {
+    final name = packSearchName(pack, query).toLowerCase();
+    final exact = rows.where((row) => (row['name'] as String).toLowerCase() == name);
+    final selected = exact.length == 1 ? exact.single : rows.length == 1 ? rows.single : null;
+    if (selected != null) {
+      for (final uri in exerciseImages(selected)) {
+        exercisePhotos[uri] = selected['name'] as String;
+      }
+    }
+  }
+  return {
+    'pack': pack,
+    if (pack == 'usda') 'basis': 'per 100 g',
+    'matches': [
+      for (final row in rows)
+        if (pack == 'usda') row else {
+          'name': row['name'],
+          'equipment': row['equipment'],
+          'muscles': row['muscles'],
+          'instructions': clipTokens(row['instructions'] as String, 350),
+          if (row.containsKey('images')) ...{
+            'image_urls': exerciseImages(row).map((uri) => uri.toString()).toList(),
+            'images_attached_by_app': exerciseImages(row).any(exercisePhotos.containsKey),
+          } else
+            'image_status': 'legacy_pack_missing_image_metadata',
+        },
+    ],
+  };
 }

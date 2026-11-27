@@ -26,14 +26,51 @@ class DataPack {
 const dataPacks = [
   DataPack('usda', PackCategory.food, 'USDA Foundation Foods', '2025-12 · CC0 · 常见食材营养 · 约 0.5 MB',
       'https://fdc.nal.usda.gov/fdc-datasets/FoodData_Central_foundation_food_json_2025-12-18.zip'),
-  DataPack('exercise', PackCategory.exercise, 'Free Exercise DB', 'Unlicense · 英文动作文字与肌群',
+  DataPack('exercise', PackCategory.exercise, 'Free Exercise DB', 'Unlicense · 动作步骤、肌群与示范图',
       'https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/dist/exercises.json'),
 ];
 
-Future<List<Map<String, dynamic>>> downloadPack(Dio dio, DataPack pack) async {
+String packSearchName(String pack, String term) {
+  const food = {
+    '鸡胸': 'chicken breast', '鸡胸肉': 'chicken breast', '鸡蛋': 'egg',
+    '米饭': 'rice', '白米饭': 'white rice', '燕麦': 'oat', '牛奶': 'milk',
+    '苹果': 'apple', '香蕉': 'banana', '西兰花': 'broccoli',
+  };
+  const exercise = {
+    '卧推': 'bench press', '哑铃卧推': 'dumbbell bench press',
+    '杠铃卧推': 'barbell bench press', '深蹲': 'squat', '硬拉': 'deadlift',
+    '划船': 'row', '哑铃划船': 'dumbbell row', '引体向上': 'pull up',
+    '俯卧撑': 'push up', '弯举': 'curl',
+  };
+  final name = term.trim();
+  return (pack == 'usda' ? food : exercise)[name] ?? name;
+}
+
+const _exerciseImageBase = 'https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/exercises/';
+final _exerciseImagePath = RegExp(r'^[^/\\]+/[0-9]+\.jpg$');
+
+bool isExerciseImage(Uri uri) {
+  final url = uri.toString();
+  return url.startsWith(_exerciseImageBase) && !uri.hasQuery && !uri.hasFragment &&
+      uri.pathSegments.length == 6 &&
+      _exerciseImagePath.hasMatch(uri.pathSegments.skip(4).join('/')) &&
+      !uri.pathSegments.skip(4).any((part) => part == '.' || part == '..');
+}
+
+Iterable<Uri> exerciseImages(Map<String, dynamic> row) sync* {
+  final images = row['images'];
+  if (images is! List) return;
+  for (final path in images.whereType<String>().take(2)) {
+    if (!_exerciseImagePath.hasMatch(path)) continue;
+    final uri = Uri.parse(_exerciseImageBase).resolveUri(Uri(pathSegments: path.split('/')));
+    if (isExerciseImage(uri)) yield uri;
+  }
+}
+
+Future<List<Map<String, dynamic>>> downloadPack(Dio dio, DataPack pack, {CancelToken? cancelToken}) async {
   const limit = 5 * 1024 * 1024;
   final response = await dio.get<ResponseBody>(pack.url,
-      options: Options(responseType: ResponseType.stream));
+      options: Options(responseType: ResponseType.stream), cancelToken: cancelToken);
   final responseBody = response.data;
   if (responseBody == null) throw const FormatException('下载地址返回空内容');
   final bytes = BytesBuilder();
@@ -90,6 +127,7 @@ List<Map<String, dynamic>> parseExercises(Uint8List payload) {
           'equipment': entry['equipment'],
           'muscles': (entry['primaryMuscles'] as List? ?? []).whereType<String>().join('、'),
           'instructions': (entry['instructions'] as List? ?? []).whereType<String>().join('\n\n'),
+          'images': (entry['images'] as List? ?? []).whereType<String>().take(2).toList(),
         },
   ];
 }
