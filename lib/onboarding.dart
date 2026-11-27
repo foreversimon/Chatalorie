@@ -5,11 +5,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'ai.dart';
 import 'config_form.dart';
+import 'language.dart';
 import 'models.dart';
+import 'motion.dart';
 import 'nutrition.dart';
 import 'packs.dart';
 import 'state.dart';
-import 'language.dart';
 import 'style.dart';
 
 Future<void> openOnboarding(BuildContext context) => Navigator.of(
@@ -33,8 +34,83 @@ class BodyProfilePage extends ConsumerWidget {
             : const CircularProgressIndicator(),
       );
     }
+    final profile = data.nutrition;
     return ContentColumn(
       children: [
+        if (profile != null) ...[
+          Surface(
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFF15362A), Color(0xFF101F1A)],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.local_fire_department_rounded,
+                      size: 18,
+                      color: accent,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: AppText(
+                        '代谢估算',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: accent.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                      child: AppText(
+                        profile.goal.label,
+                        style: const TextStyle(
+                          color: accent,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    _metric(
+                      context,
+                      '基础代谢',
+                      profile.restingCalories,
+                      muted,
+                    ),
+                    const SizedBox(width: 8),
+                    _metric(
+                      context,
+                      '日常消耗',
+                      profile.maintenanceCalories,
+                      amber,
+                    ),
+                    const SizedBox(width: 8),
+                    _metric(
+                      context,
+                      '建议摄入',
+                      profile.baseCalories,
+                      accent,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+        ],
         Surface(
           child: NutritionForm(
             key: ValueKey(jsonEncode(data.nutrition?.toJson())),
@@ -45,6 +121,33 @@ class BodyProfilePage extends ConsumerWidget {
       ],
     );
   }
+
+  Widget _metric(
+    BuildContext context,
+    String label,
+    double kcal,
+    Color color,
+  ) => Expanded(
+    child: Container(
+      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.25),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          AppText(label, style: Theme.of(context).textTheme.bodySmall),
+          const SizedBox(height: 4),
+          CountUp(kcal, style: numStyle(17, color: color)),
+          Text(
+            'kcal',
+            style: numStyle(10.5, color: muted, weight: FontWeight.w500),
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 class _Onboarding extends ConsumerStatefulWidget {
@@ -61,8 +164,14 @@ class _OnboardingState extends ConsumerState<_Onboarding> {
       category: dataPacks.firstWhere((pack) => pack.category == category).id,
   };
   int _step = 0;
+  int _direction = 1;
   String? _installing;
   String? _error;
+
+  void _goTo(int next) => setState(() {
+    _direction = next >= _step ? 1 : -1;
+    _step = next;
+  });
 
   Future<void> _finish() async {
     try {
@@ -94,7 +203,7 @@ class _OnboardingState extends ConsumerState<_Onboarding> {
         await store.replacePack(pack.id, await downloadPack(dio, pack));
         if (mounted) ref.invalidate(packsProvider);
       }
-      if (mounted) setState(() => _step = 2);
+      if (mounted) _goTo(2);
     } catch (error) {
       if (mounted) setState(() => _error = apiError(error));
     } finally {
@@ -106,113 +215,169 @@ class _OnboardingState extends ConsumerState<_Onboarding> {
   Widget build(BuildContext context) => PopScope(
     canPop: _installing == null,
     child: Scaffold(
-      appBar: AppBar(
-        title: const AppText('开始使用 Chatalorie'),
-        leading: _step == 0
-            ? null
-            : IconButton(
-                tooltip: context.tr('上一步'),
-                onPressed: _installing == null
-                    ? () => setState(() => _step--)
-                    : null,
-                icon: const Icon(Icons.arrow_back),
-              ),
-      ),
-      body: ContentColumn(
-        children: [
-          LinearProgressIndicator(value: (_step + 1) / _steps.length),
-          const SizedBox(height: 18),
-          AppText(
-            _steps[_step],
-            style: Theme.of(context).textTheme.headlineSmall,
-          ),
-          const SizedBox(height: 12),
-          if (_step == 0) ...[
-            Surface(
-              child: ConfigForm(
-                existing: ref.watch(configProvider).valueOrNull,
-                onConnect: () => setState(() => _step = 1),
-              ),
-            ),
-            TextButton(
-              onPressed: () => setState(() => _step = 1),
-              child: const AppText('稍后连接'),
-            ),
-          ],
-          if (_step == 1) ...[
-            for (final category in PackCategory.values)
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+            children: [
               Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: Surface(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                padding: const EdgeInsets.fromLTRB(12, 10, 16, 6),
+                child: Row(
+                  children: [
+                    if (_step > 0) ...[
+                      CircleButton(
+                        icon: Icons.arrow_back_rounded,
+                        tooltip: '上一步',
+                        onPressed: _installing == null
+                            ? () => _goTo(_step - 1)
+                            : null,
+                      ),
+                      const SizedBox(width: 12),
+                    ] else
+                      const SizedBox(width: 4),
+                    Expanded(
+                      child: AppText(
+                        '开始使用 Chatalorie',
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                    ),
+                    Text(
+                      '${_step + 1}/${_steps.length}',
+                      style: numStyle(13, color: accent),
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                child: MacroBar(
+                  value: (_step + 1) / _steps.length,
+                  color: accent,
+                  height: 6,
+                ),
+              ),
+              Expanded(
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 340),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  transitionBuilder: (child, animation) => FadeTransition(
+                    opacity: animation,
+                    child: SlideTransition(
+                      position: Tween(
+                        begin: Offset(0.08 * _direction, 0),
+                        end: Offset.zero,
+                      ).animate(animation),
+                      child: child,
+                    ),
+                  ),
+                  child: ContentColumn(
+                    key: ValueKey(_step),
                     children: [
-                      FloatingField(
-                        child: DropdownButtonFormField<String>(
-                          decoration: InputDecoration(
-                            label: AppText(category.label),
+                      AppText(
+                        _steps[_step],
+                        style: Theme.of(context).textTheme.headlineSmall,
+                      ),
+                      const SizedBox(height: 14),
+                      if (_step == 0) ...[
+                        Surface(
+                          child: ConfigForm(
+                            existing: ref.watch(configProvider).valueOrNull,
+                            onConnect: () => _goTo(1),
                           ),
-                          initialValue: _selectedPacks[category],
-                          isExpanded: true,
-                          items: [
-                            for (final pack in dataPacks.where(
-                              (pack) => pack.category == category,
-                            ))
-                              DropdownMenuItem(
-                                value: pack.id,
-                                child: Text(
-                                  pack.name,
-                                  overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 6),
+                        TextButton(
+                          onPressed: () => _goTo(1),
+                          child: const AppText('稍后连接'),
+                        ),
+                      ],
+                      if (_step == 1) ...[
+                        for (final category in PackCategory.values)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: Surface(
+                              child: FloatingField(
+                                child: DropdownButtonFormField<String>(
+                                  decoration: InputDecoration(
+                                    label: AppText(category.label),
+                                  ),
+                                  initialValue: _selectedPacks[category],
+                                  isExpanded: true,
+                                  items: [
+                                    for (final pack in dataPacks.where(
+                                      (pack) => pack.category == category,
+                                    ))
+                                      DropdownMenuItem(
+                                        value: pack.id,
+                                        child: Text(
+                                          pack.name,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    const DropdownMenuItem(
+                                      value: '',
+                                      child: AppText('暂不安装'),
+                                    ),
+                                  ],
+                                  onChanged: _installing == null
+                                      ? (id) => setState(
+                                          () =>
+                                              _selectedPacks[category] = id ?? '',
+                                        )
+                                      : null,
                                 ),
                               ),
-                            const DropdownMenuItem(
-                              value: '',
-                              child: AppText('暂不安装'),
                             ),
-                          ],
-                          onChanged: _installing == null
-                              ? (id) => setState(
-                                  () => _selectedPacks[category] = id ?? '',
-                                )
-                              : null,
+                          ),
+                        if (_installing != null) ...[
+                          LinearProgressIndicator(semanticsLabel: _installing),
+                          const SizedBox(height: 6),
+                          Text(_installing!),
+                        ],
+                        if (_error != null)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: AppText(
+                              _error!,
+                              style: const TextStyle(color: amber),
+                            ),
+                          ),
+                        const SizedBox(height: 10),
+                        FilledButton(
+                          onPressed: _installing == null ? _installPacks : null,
+                          child: const AppText('继续'),
                         ),
-                      ),
+                        const SizedBox(height: 4),
+                        TextButton(
+                          onPressed: _installing == null ? () => _goTo(2) : null,
+                          child: const AppText('暂不下载'),
+                        ),
+                      ],
+                      if (_step == 2) ...[
+                        Surface(
+                          child: NutritionForm(
+                            initial: ref
+                                .watch(journalProvider)
+                                .valueOrNull
+                                ?.nutrition,
+                            onSaved: _finish,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        TextButton(
+                          onPressed: _finish,
+                          child: const AppText('稍后设定'),
+                        ),
+                      ],
                     ],
                   ),
                 ),
               ),
-            if (_installing != null) ...[
-              LinearProgressIndicator(semanticsLabel: _installing),
-              const SizedBox(height: 6),
-              Text(_installing!),
             ],
-            if (_error != null)
-              AppText(_error!, style: const TextStyle(color: amber)),
-            const SizedBox(height: 10),
-            FilledButton(
-              onPressed: _installing == null ? _installPacks : null,
-              child: const AppText('继续'),
-            ),
-            TextButton(
-              onPressed: _installing == null
-                  ? () => setState(() => _step = 2)
-                  : null,
-              child: const AppText('暂不下载'),
-            ),
-          ],
-          if (_step == 2) ...[
-            Surface(
-              child: NutritionForm(
-                initial: ref.watch(journalProvider).valueOrNull?.nutrition,
-                onSaved: _finish,
-              ),
-            ),
-            TextButton(onPressed: _finish, child: const AppText('稍后设定')),
-          ],
-        ],
+          ),
+        ),
       ),
-    ),
-  );
+    );
 }
 
 class NutritionForm extends ConsumerStatefulWidget {
@@ -340,19 +505,33 @@ class _NutritionFormState extends ConsumerState<NutritionForm> {
           },
         ),
       ),
-      const SizedBox(height: 14),
-      const AppText('目标'),
+      const SizedBox(height: 16),
+      AppText('目标', style: Theme.of(context).textTheme.bodySmall),
+      const SizedBox(height: 8),
       Wrap(
         spacing: 8,
+        runSpacing: 8,
         children: [
           for (final value in FitnessGoal.values)
             ChoiceChip(
-              label: AppText(value.label),
+              label: AppText(
+                value.label,
+                style: TextStyle(
+                  color: _goal == value ? accent : ink,
+                  fontWeight: _goal == value ? FontWeight.w700 : FontWeight.w500,
+                ),
+              ),
               selected: _goal == value,
+              side: BorderSide(
+                color: _goal == value
+                    ? accent.withValues(alpha: 0.5)
+                    : Colors.transparent,
+              ),
               onSelected: (_) => setState(() => _goal = value),
             ),
         ],
       ),
+      const SizedBox(height: 6),
       ExpansionTile(
         tilePadding: EdgeInsets.zero,
         title: const AppText('体脂（选填）'),
@@ -363,10 +542,15 @@ class _NutritionFormState extends ConsumerState<NutritionForm> {
       ),
       const SizedBox(height: 12),
       if (_error != null)
-        AppText(_error!, style: const TextStyle(color: amber)),
-      const SizedBox(height: 10),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: AppText(_error!, style: const TextStyle(color: amber)),
+        ),
       FilledButton(
         onPressed: _busy ? null : _save,
+        style: FilledButton.styleFrom(
+          minimumSize: const Size(double.infinity, 50),
+        ),
         child: const AppText('保存资料'),
       ),
     ],

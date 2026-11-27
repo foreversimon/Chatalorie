@@ -58,6 +58,10 @@ void main() {
       expect(monday.fat, closeTo(53.333, 0.001));
       expect(journal.nutritionOn('2026-11-24')!.calories, 2000);
       expect(() => IntakeTarget(carbs: 60), throwsFormatException);
+      final removed = selected.remove(weekly.id);
+      expect(removed.plans.length, 1);
+      expect(removed.activeId, intake.activeId);
+      expect(() => removed.remove(removed.activeId), throwsFormatException);
     },
   );
 

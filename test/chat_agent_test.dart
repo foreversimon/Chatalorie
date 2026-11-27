@@ -229,4 +229,37 @@ void main() {
       expect(resumed.recent, prepared.recent);
     },
   );
+
+  test('agent sends multiple attached photos in one user message', () async {
+    final api = _AgentApi();
+    await runAgentTurn(
+      api: api,
+      store: _AgentStore(),
+      journal: const Journal(),
+      config: const AiConfig(
+        'custom',
+        'https://example.invalid',
+        'test',
+        'test',
+        false,
+      ),
+      thread: 'photos',
+      day: '2026-11-27',
+      text: '',
+      imageDataUrls: const [
+        'data:image/jpeg;base64,AAA',
+        'data:image/png;base64,BBB',
+        'data:image/webp;base64,CCC',
+      ],
+      token: CancelToken(),
+      onText: (_) {},
+    );
+    final userMsg = api.requests.first.last;
+    final content = userMsg['content'] as List;
+    expect(content.length, 4);
+    expect((content[0] as Map)['text'], '请看看这些照片。');
+    expect((content[1] as Map)['image_url'], {'url': 'data:image/jpeg;base64,AAA'});
+    expect((content[2] as Map)['image_url'], {'url': 'data:image/png;base64,BBB'});
+    expect((content[3] as Map)['image_url'], {'url': 'data:image/webp;base64,CCC'});
+  });
 }

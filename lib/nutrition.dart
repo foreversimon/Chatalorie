@@ -402,6 +402,18 @@ class IntakePlans {
 
   IntakePlans activate(String id) => IntakePlans(plans: plans, activeId: id);
 
+  IntakePlans remove(String id) {
+    if (plans.length <= 1) {
+      throw const FormatException('至少保留一个摄入方案');
+    }
+    final remaining = plans.where((plan) => plan.id != id).toList();
+    if (remaining.length == plans.length) return this;
+    return IntakePlans(
+      plans: remaining,
+      activeId: activeId == id ? remaining.first.id : activeId,
+    );
+  }
+
   Map<String, Object?> toJson() => {
     'activeId': activeId,
     'plans': plans.map((plan) => plan.toJson()).toList(),

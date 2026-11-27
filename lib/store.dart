@@ -128,9 +128,11 @@ class JournalStore {
       final messages = await tx.query('messages', orderBy: 'seq');
       final rows = await tx.query('settings', where: 'key IN (?, ?, ?)', whereArgs: ['goal', 'nutrition', 'intakePlans']);
       final settings = {for (final row in rows) row['key']: row['value'] as String};
+      final titles = await tx.query('settings', where: 'key LIKE ?', whereArgs: ['title:%']);
       return Journal(
         entries: entries.map(_entry).toList(),
         messages: messages.map(_message).toList(),
+        conversationTitles: {for (final row in titles) (row['key'] as String).substring(6): row['value'] as String},
         legacyGoal: double.tryParse(settings['goal'] ?? '') ?? 2000,
         nutrition: settings['nutrition'] == null ? null : NutritionProfile.fromJson(object(jsonDecode(settings['nutrition']!))),
         intakePlans: settings['intakePlans'] == null ? null : IntakePlans.fromJson(object(jsonDecode(settings['intakePlans']!))),
@@ -146,11 +148,14 @@ class JournalStore {
         conflictAlgorithm: ConflictAlgorithm.ignore);
   }
 
+  Future<void> renameConversation(String thread, String title) =>
+      setSetting('title:$thread', requiredText(title, '会话标题', max: maxConversationTitleLength));
+
   Future<void> clearChat(String thread) async {
     await (await database).transaction((tx) async {
       final rows = await tx.query('messages');
       final batch = tx.batch();
-      batch.delete('settings', where: 'key = ?', whereArgs: ['context:$thread']);
+      batch.delete('settings', where: 'key IN (?, ?)', whereArgs: ['context:$thread', 'title:$thread']);
       for (final row in rows) {
         if (_message(row).thread == thread) batch.delete('messages', where: 'id = ?', whereArgs: [row['id']]);
       }
@@ -228,6 +233,7 @@ class JournalStore {
       if (journal.intakePlans != null) 'automaticCalories': journal.legacyGoal,
       'entries': journal.entries.map((entry) => entry.toJson()).toList().reversed.toList(),
       'messages': journal.messages.map((message) => message.toJson()).toList(),
+      if (journal.conversationTitles.isNotEmpty) 'conversationTitles': journal.conversationTitles,
     });
   }
 
@@ -240,6 +246,10 @@ class JournalStore {
       }
       for (final message in journal.messages) {
         batch.insert('messages', {'id': message.id, 'json': jsonEncode(message.toJson())},
+            conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
+      for (final title in journal.conversationTitles.entries) {
+        batch.insert('settings', {'key': 'title:${title.key}', 'value': title.value},
             conflictAlgorithm: ConflictAlgorithm.ignore);
       }
       batch.insert('settings', {'key': 'goal', 'value': journal.legacyGoal.toString()},
@@ -264,12 +274,17 @@ Journal decodeBackup(String raw) {
   }
   final entries = json['entries'];
   final messages = json['messages'];
+  final titles = json['conversationTitles'] == null ? const <String, dynamic>{} : object(json['conversationTitles']);
   if (entries is! List || messages is! List || entries.length > 100000 || messages.length > 100000) {
     throw const FormatException('备份内容无效');
   }
   return Journal(
     entries: entries.map((item) => Entry.fromJson(object(item))).toList(),
     messages: messages.map((item) => Message.fromJson(object(item))).toList(),
+    conversationTitles: {
+      for (final title in titles.entries)
+        requiredText(title.key, '对话 ID'): requiredText(title.value, '会话标题', max: maxConversationTitleLength),
+    },
     legacyGoal: number(json['automaticCalories'] ?? json['goal'], '每日目标', min: 1),
     nutrition: json['nutrition'] == null ? null : NutritionProfile.fromJson(object(json['nutrition'])),
     intakePlans: json['intakePlans'] == null ? null : IntakePlans.fromJson(object(json['intakePlans'])),

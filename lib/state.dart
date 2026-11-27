@@ -53,24 +53,39 @@ class ChatController extends Notifier<ChatStatus> {
     _cancel?.cancel();
   }
 
-  Future<void> send(String text, AiConfig config, {required String thread, String? imageDataUrl}) async {
+  Future<void> send(String text, AiConfig config, {required String thread, List<String> imageDataUrls = const []}) async {
     final input = text.trim();
-    if (state.busy || (input.isEmpty && imageDataUrl == null)) return;
+    if (state.busy || (input.isEmpty && imageDataUrls.isEmpty)) return;
     state = ChatStatus(busy: true, thread: thread);
     final token = CancelToken();
     _cancel = token;
     final store = ref.read(storeProvider);
     try {
       final journal = await store.readJournal();
-      final loggedInput = imageDataUrl == null ? input : [if (input.isNotEmpty) input, '［已发送照片］'].join('\n');
+      final api = ref.read(apiProvider);
+      final language = ref.read(languageProvider).valueOrNull ?? AppLanguage.simplified;
+      final needsTitle = !journal.conversationTitles.containsKey(thread) &&
+          !journal.conversation(thread).any((message) => message.role == 'user');
+      if (needsTitle) {
+        await store.renameConversation(thread, language.translate(input.isEmpty ? '照片记录' : '新对话'));
+      }
+      final loggedInput = imageDataUrls.isEmpty ? input : [if (input.isNotEmpty) input, imageDataUrls.length == 1 ? '［已发送照片］' : '［已发送 ${imageDataUrls.length} 张照片］'].join('\n');
       await store.addMessage(Message(newId(), 'user', loggedInput, thread: thread));
       ref.invalidate(journalProvider);
+      if (needsTitle && input.isNotEmpty && !token.isCancelled) {
+        final title = await _generateTitle(api, config, input, language, token);
+        if (title != null && !token.isCancelled) {
+          await store.renameConversation(thread, title);
+          ref.invalidate(journalProvider);
+        }
+      }
+      if (token.isCancelled) return;
       final now = DateTime.now();
       final day = dayKey(now);
       final reply = await runAgentTurn(
-        api: ref.read(apiProvider), store: store, journal: journal, config: config,
-        thread: thread, day: day, text: input, imageDataUrl: imageDataUrl, token: token,
-        replyLanguage: (ref.read(languageProvider).valueOrNull ?? AppLanguage.simplified).promptName,
+        api: api, store: store, journal: journal, config: config,
+        thread: thread, day: day, text: input, imageDataUrls: imageDataUrls, token: token,
+        replyLanguage: language.promptName,
         onText: (delta) {
         if (!token.isCancelled) state = ChatStatus(busy: true, text: delta, thread: thread);
       });
@@ -108,7 +123,7 @@ class ChatController extends Notifier<ChatStatus> {
       }
       state = const ChatStatus();
     } catch (error) {
-      final message = imageDataUrl != null && error is DioException && const {400, 415, 422}.contains(error.response?.statusCode)
+      final message = imageDataUrls.isNotEmpty && error is DioException && const {400, 415, 422}.contains(error.response?.statusCode)
           ? '模型拒绝了照片请求。请在设置中选择支持看图的模型。'
           : apiError(error);
       state = token.isCancelled ? const ChatStatus() : ChatStatus(error: message, thread: thread);
@@ -136,6 +151,34 @@ class ChatController extends Notifier<ChatStatus> {
     await store.addMessage(Message(newId(), 'assistant', '这是一条离线演示。确认后会保存到当天的记录。',
         draft: entry, thread: thread));
     ref.invalidate(journalProvider);
+  }
+}
+
+Future<String?> _generateTitle(AiApi api, AiConfig config, String input,
+    AppLanguage language, CancelToken replyToken) async {
+  final titleToken = CancelToken();
+  replyToken.whenCancel.then((_) => titleToken.cancel());
+  try {
+    final response = await api.chat(config, [
+      {
+        'role': 'system',
+        'content': 'Write only a short conversation title in ${language.promptName}. '
+            'Summarize the topic of the first message in a few words. Do not answer the request, '
+            'repeat the entire message, or include a prefix, quotes, or Markdown.',
+      },
+      {'role': 'user', 'content': String.fromCharCodes(input.runes.take(1200))},
+    ], titleToken, (_) {}, useTools: false).timeout(const Duration(seconds: 5));
+    final title = response.text.trim().split(RegExp(r'[\r\n]+')).first.trim();
+    if (title.isEmpty || title == input) return null;
+    return title.length <= maxConversationTitleLength
+        ? title
+        : title.substring(0, maxConversationTitleLength)
+            .replaceFirst(RegExp(r'[\uD800-\uDBFF]$'), '').trimRight();
+  } catch (_) {
+    // A title failure should not prevent sending the actual question.
+    return null;
+  } finally {
+    titleToken.cancel();
   }
 }
 

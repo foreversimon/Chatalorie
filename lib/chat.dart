@@ -9,18 +9,51 @@ import 'package:image_picker/image_picker.dart';
 
 import 'chat_skills.dart';
 import 'editor.dart';
+import 'home.dart';
 import 'models.dart';
+import 'motion.dart';
 import 'nutrition.dart';
+import 'onboarding.dart';
 import 'records.dart';
 import 'state.dart';
 import 'language.dart';
 import 'style.dart';
 
-enum _AttachmentAction { camera, gallery, skill }
+enum _AttachmentAction { camera, gallery }
+
+const _maxPhotos = 9;
+
+/// Full-screen chat route opened from the home page.
+class ChatScreen extends ConsumerWidget {
+  const ChatScreen({super.key, this.startCamera = false});
+  final bool startCamera;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => Scaffold(
+    body: SafeArea(bottom: false, child: ChatPage(
+      startCamera: startCamera,
+      onSetup: () {
+        if (ref.read(onboardingProvider).valueOrNull == true) {
+          openSettings(context);
+        } else {
+          openOnboarding(context);
+        }
+      },
+    )),
+  );
+}
+
+class _Photo {
+  const _Photo(this.bytes, this.type);
+  final Uint8List bytes;
+  final String type;
+  String get dataUrl => 'data:$type;base64,${base64Encode(bytes)}';
+}
 
 class ChatPage extends ConsumerStatefulWidget {
-  const ChatPage({super.key, required this.onSetup});
+  const ChatPage({super.key, required this.onSetup, this.startCamera = false});
   final VoidCallback onSetup;
+  final bool startCamera;
 
   @override
   ConsumerState<ChatPage> createState() => _ChatPageState();
@@ -30,10 +63,49 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   final _composer = TextEditingController();
   final _composerFocus = FocusNode();
   final _scroll = ScrollController();
+  final _picker = ImagePicker();
   final _saving = <String>{};
-  Uint8List? _photo;
-  String? _photoType;
+  final _photos = <_Photo>[];
+  // Messages already on screen; only messages that arrive later animate in.
+  final _seen = <String>{};
+  String? _primedThread;
   bool _pickingPhoto = false;
+  bool _menuOpen = false;
+  int _tab = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _recoverLostPhotos();
+    if (widget.startCamera) {
+      Future<void>.delayed(const Duration(milliseconds: 400), () {
+        if (!mounted) return;
+        if (_canTakePhoto) {
+          _captureBurst();
+        } else {
+          _pickGallery();
+        }
+      });
+    }
+  }
+
+  Future<void> _recoverLostPhotos() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      final lost = await _picker.retrieveLostData();
+      if (lost.isEmpty || !mounted) return;
+      final files = lost.files ?? [?lost.file];
+      for (final file in files) {
+        if (_photos.length >= _maxPhotos) break;
+        try {
+          final photo = await _readPhoto(file);
+          if (mounted) setState(() => _photos.add(photo));
+        } catch (_) {}
+      }
+    } catch (_) {
+      // Ignore missing plugin implementations in tests or unsupported platforms.
+    }
+  }
 
   @override
   void dispose() {
@@ -43,60 +115,155 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     super.dispose();
   }
 
+  bool get _canTakePhoto => defaultTargetPlatform == TargetPlatform.android ||
+      defaultTargetPlatform == TargetPlatform.iOS;
+
   Future<void> _showAttachmentMenu(BuildContext buttonContext) async {
-    final overlay = Navigator.of(buttonContext, rootNavigator: true).overlay!
-        .context.findRenderObject()! as RenderBox;
+    final overlay =
+        Navigator.of(
+              buttonContext,
+              rootNavigator: true,
+            ).overlay!.context.findRenderObject()!
+            as RenderBox;
     final button = buttonContext.findRenderObject()! as RenderBox;
-    final anchor = button.localToGlobal(Offset.zero, ancestor: overlay) & button.size;
-    final canTakePhoto = defaultTargetPlatform == TargetPlatform.android ||
-        defaultTargetPlatform == TargetPlatform.iOS;
-    final selected = await showDialog<_AttachmentAction>(
+    final anchor =
+        button.localToGlobal(Offset.zero, ancestor: overlay) & button.size;
+    final language = AppLanguage.of(context);
+    var showingSkills = false;
+    setState(() => _menuOpen = true);
+    final selected = await showGeneralDialog<Object>(
       context: buttonContext,
-      useSafeArea: false,
-      requestFocus: false,
-      barrierColor: Colors.transparent,
-      builder: (dialogContext) => LayoutBuilder(builder: (context, constraints) {
-        final width = (constraints.maxWidth - 16).clamp(0.0, 236.0).toDouble();
-        final top = MediaQuery.paddingOf(context).top + 8;
-        final bottom = anchor.bottom.clamp(top, constraints.maxHeight).toDouble();
-        void select(_AttachmentAction action) => Navigator.pop(dialogContext, action);
-        return Stack(children: [
-          Positioned(
-            left: anchor.left.clamp(8.0, (constraints.maxWidth - width - 8).clamp(8.0, double.infinity)).toDouble(),
-            bottom: constraints.maxHeight - bottom,
-            width: width,
-            child: Material(
-              key: const ValueKey('chat-attachment-menu'),
-              color: raised,
-              elevation: 8,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22),
-                side: const BorderSide(color: border)),
-              clipBehavior: Clip.antiAlias,
-              child: ConstrainedBox(
-                constraints: BoxConstraints(maxHeight: bottom - top),
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(8),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                    if (canTakePhoto)
-                      _menuItem('拍照', Icons.photo_camera_outlined, () => select(_AttachmentAction.camera)),
-                    _menuItem('照片', Icons.photo_library_outlined, () => select(_AttachmentAction.gallery)),
-                    _menuItem('技能', Icons.auto_awesome_outlined, () => select(_AttachmentAction.skill)),
-                  ]),
-                ),
-              ),
-            ),
+      useRootNavigator: true,
+      barrierDismissible: true,
+      barrierLabel: MaterialLocalizations.of(buttonContext)
+          .modalBarrierDismissLabel,
+      barrierColor: Colors.black38,
+      transitionDuration: const Duration(milliseconds: 280),
+      transitionBuilder: (context, animation, _, child) {
+        final curve = CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOutBack,
+          reverseCurve: Curves.easeInCubic,
+        );
+        return FadeTransition(
+          opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.85, end: 1).animate(curve),
+            alignment: Alignment.bottomLeft,
+            child: child,
           ),
-        ]);
-      }),
+        );
+      },
+      pageBuilder: (dialogContext, _, _) => StatefulBuilder(
+        builder: (context, setMenuState) => LayoutBuilder(
+          builder: (context, constraints) {
+            final width = (constraints.maxWidth - 24)
+                .clamp(0.0, 248.0)
+                .toDouble();
+            final top = MediaQuery.paddingOf(context).top + 8;
+            final bottom = (anchor.top - 14)
+                .clamp(top, constraints.maxHeight)
+                .toDouble();
+            void select(Object action) => Navigator.pop(dialogContext, action);
+            final items = <(String, IconData, VoidCallback)>[
+              if (showingSkills) ...[
+                (
+                  '返回',
+                  Icons.arrow_back_rounded,
+                  () => setMenuState(() => showingSkills = false),
+                ),
+                for (final skill in ChatSkill.values)
+                  (
+                    skill.mentionIn(language),
+                    _skillIcon(skill),
+                    () => select(skill),
+                  ),
+              ] else ...[
+                if (_canTakePhoto)
+                  (
+                    '拍照',
+                    Icons.photo_camera_rounded,
+                    () => select(_AttachmentAction.camera),
+                  ),
+                (
+                  '相册',
+                  Icons.photo_library_rounded,
+                  () => select(_AttachmentAction.gallery),
+                ),
+                (
+                  '技能',
+                  Icons.auto_awesome_rounded,
+                  () => setMenuState(() => showingSkills = true),
+                ),
+              ],
+            ];
+            return Stack(
+              children: [
+                Positioned(
+                  left: anchor.left
+                      .clamp(
+                        12.0,
+                        (constraints.maxWidth - width - 12).clamp(
+                          12.0,
+                          double.infinity,
+                        ),
+                      )
+                      .toDouble(),
+                  bottom: constraints.maxHeight - bottom,
+                  width: width,
+                  child: Material(
+                    key: const ValueKey('chat-attachment-menu'),
+                    color: raised,
+                    elevation: 12,
+                    shadowColor: Colors.black,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(26),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(maxHeight: bottom - top),
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.all(8),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            for (var i = 0; i < items.length; i++)
+                              Reveal(
+                                key: ValueKey((showingSkills, i)),
+                                delay: Duration(milliseconds: 35 * i),
+                                offset: 10,
+                                duration: const Duration(milliseconds: 300),
+                                child: _menuItem(
+                                  items[i].$1,
+                                  items[i].$2,
+                                  items[i].$3,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
     );
+    if (mounted) setState(() => _menuOpen = false);
     if (!mounted || selected == null) return;
     switch (selected) {
       case _AttachmentAction.camera:
-        await _pickPhoto(ImageSource.camera);
+        // Wait for the attachment dialog to finish dismissing before starting
+        // an external camera Activity on Android.
+        await Future<void>.delayed(const Duration(milliseconds: 280));
+        if (mounted) await _captureBurst();
       case _AttachmentAction.gallery:
-        await _pickPhoto(ImageSource.gallery);
-      case _AttachmentAction.skill:
-        _insertMention();
+        await Future<void>.delayed(const Duration(milliseconds: 240));
+        if (mounted) await _pickGallery();
+      case ChatSkill skill:
+        _insertMention(skill);
     }
   }
 
@@ -107,36 +274,231 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       widget.onSetup();
       return;
     }
-    final photo = _photo;
-    if ((value.isEmpty && photo == null) || value == '@' || ref.read(chatProvider).busy) return;
-    final imageDataUrl = photo == null ? null : 'data:$_photoType;base64,${base64Encode(photo)}';
+    if ((value.isEmpty && _photos.isEmpty) || value == '@' || ref.read(chatProvider).busy) return;
+    final images = [for (final photo in _photos) photo.dataUrl];
     _composer.clear();
-    setState(() => _photo = null);
+    setState(_photos.clear);
     if (_scroll.hasClients) _scroll.jumpTo(0);
-    ref.read(chatProvider.notifier).send(value, config, thread: ref.read(threadProvider), imageDataUrl: imageDataUrl);
+    ref.read(chatProvider.notifier).send(value, config, thread: ref.read(threadProvider), imageDataUrls: images);
   }
 
-  Future<void> _pickPhoto(ImageSource source) async {
+  Future<_Photo> _readPhoto(XFile file) async {
+    if (await file.length() > 6 * 1024 * 1024) throw const FormatException('照片大于 6 MB，请选一张较小的照片');
+    final data = await file.readAsBytes();
+    final type = _imageType(data);
+    if (type == null) throw const FormatException('请选择 JPEG、PNG 或 WebP 照片');
+    return _Photo(data, type);
+  }
+
+  void _photoError(Object error, ImageSource source) {
+    if (!mounted) return;
+    notify(context, switch (error) {
+      FormatException(:final message) => message,
+      PlatformException() => source == ImageSource.camera ? '无法打开相机，请检查权限或模拟器相机设置' : '无法打开相册',
+      _ => '无法读取照片',
+    });
+  }
+
+  /// Picks several photos from the gallery at once.
+  Future<void> _pickGallery() async {
     if (_pickingPhoto) return;
+    final remaining = _maxPhotos - _photos.length;
+    if (remaining <= 0) {
+      notify(context, '最多添加 $_maxPhotos 张照片');
+      return;
+    }
     final thread = ref.read(threadProvider);
     setState(() => _pickingPhoto = true);
     try {
-      final file = await ImagePicker().pickImage(source: source, maxWidth: 1440, maxHeight: 1440, imageQuality: 82, requestFullMetadata: false);
-      if (file == null) return;
-      if (await file.length() > 6 * 1024 * 1024) throw const FormatException('照片大于 6 MB，请选一张较小的照片');
-      final data = await file.readAsBytes();
-      final type = _imageType(data);
-      if (type == null) throw const FormatException('请选择 JPEG、PNG 或 WebP 照片');
-      if (mounted && thread == ref.read(threadProvider)) setState(() { _photo = data; _photoType = type; });
-    } on FormatException catch (error) {
-      if (mounted) notify(context, error.message);
-    } on PlatformException {
-      if (mounted) notify(context, source == ImageSource.camera ? '无法打开相机，请检查权限或模拟器相机设置' : '无法打开相册');
-    } catch (_) {
-      if (mounted) notify(context, '无法读取照片');
+      final files = remaining == 1
+          ? [?await _picker.pickImage(source: ImageSource.gallery, maxWidth: 1440, maxHeight: 1440,
+              imageQuality: 82, requestFullMetadata: false)]
+          : await _picker.pickMultiImage(maxWidth: 1440, maxHeight: 1440, imageQuality: 82,
+              requestFullMetadata: false, limit: remaining);
+      Object? failure;
+      for (final file in files.take(remaining)) {
+        try {
+          final photo = await _readPhoto(file);
+          if (mounted && thread == ref.read(threadProvider) && _photos.length < _maxPhotos) {
+            setState(() => _photos.add(photo));
+          }
+        } catch (error) {
+          failure ??= error;
+        }
+      }
+      if (files.length > remaining && mounted) notify(context, '最多添加 $_maxPhotos 张照片');
+      if (failure != null) _photoError(failure, ImageSource.gallery);
+    } catch (error) {
+      _photoError(error, ImageSource.gallery);
     } finally {
       if (mounted) setState(() => _pickingPhoto = false);
     }
+  }
+
+  /// Takes photos one after another until the user taps “完成”.
+  Future<void> _captureBurst() async {
+    if (_pickingPhoto || !_canTakePhoto) return;
+    final thread = ref.read(threadProvider);
+    setState(() => _pickingPhoto = true);
+    try {
+      var shot = 0;
+      while (mounted && _photos.length < _maxPhotos && thread == ref.read(threadProvider)) {
+        if (shot > 0) {
+          // Give the modal sheet time to unmount and Android's Camera HAL time
+          // to fully release the camera device before opening it again.
+          await Future<void>.delayed(const Duration(milliseconds: 450));
+          if (!mounted || thread != ref.read(threadProvider)) break;
+        }
+        await WidgetsBinding.instance.endOfFrame;
+        if (!mounted) break;
+        final file = await _picker.pickImage(
+          source: ImageSource.camera,
+          maxWidth: 1440,
+          maxHeight: 1440,
+          imageQuality: 82,
+          requestFullMetadata: false,
+        );
+        if (file == null || !mounted) break;
+        shot++;
+        try {
+          final photo = await _readPhoto(file);
+          if (!mounted) break;
+          setState(() => _photos.add(photo));
+        } catch (error) {
+          _photoError(error, ImageSource.camera);
+        }
+        if (_photos.length >= _maxPhotos) break;
+        // Let the Activity finish resuming its Flutter surface before opening
+        // the confirmation bottom sheet.
+        await Future<void>.delayed(const Duration(milliseconds: 160));
+        if (!mounted) break;
+        if (await _askForMore() != true) break;
+      }
+    } catch (error) {
+      _photoError(error, ImageSource.camera);
+    } finally {
+      if (mounted) setState(() => _pickingPhoto = false);
+    }
+  }
+
+  Future<bool?> _askForMore() => showModalBottomSheet<bool>(
+    context: context,
+    builder: (sheetContext) => StatefulBuilder(
+      builder: (context, setSheetState) => SafeArea(child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            Expanded(child: AppText('已拍 ${_photos.length} 张', style: Theme.of(context).textTheme.titleLarge)),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(color: accent.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(99)),
+              child: Text('${_photos.length}/$_maxPhotos', style: numStyle(12, color: accent)),
+            ),
+          ]),
+          const SizedBox(height: 4),
+          AppText('可以继续拍下一道菜，最多 $_maxPhotos 张', style: Theme.of(context).textTheme.bodySmall),
+          const SizedBox(height: 14),
+          if (_photos.isNotEmpty)
+            SizedBox(height: 80, child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: _photos.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 8),
+              itemBuilder: (context, index) => Padding(
+                key: ObjectKey(_photos[index]),
+                padding: const EdgeInsets.only(top: 6),
+                child: Stack(clipBehavior: Clip.none, children: [
+                  ClipRRect(borderRadius: BorderRadius.circular(14),
+                    child: Image.memory(
+                      _photos[index].bytes,
+                      width: 72,
+                      height: 72,
+                      cacheWidth: 160,
+                      gaplessPlayback: true,
+                      fit: BoxFit.cover,
+                    )),
+                  Positioned(right: -6, top: -6, child: Pressable(
+                    semanticLabel: context.tr('移除照片'),
+                    onTap: () {
+                      setState(() => _photos.removeAt(index));
+                      setSheetState(() {});
+                    },
+                    child: Container(
+                      width: 22, height: 22,
+                      decoration: BoxDecoration(color: canvas, shape: BoxShape.circle, border: Border.all(color: border)),
+                      child: const Icon(Icons.close_rounded, size: 13, color: ink),
+                    ),
+                  )),
+                ]),
+              ),
+            )),
+          const SizedBox(height: 18),
+          Row(children: [
+            Expanded(child: OutlinedButton(onPressed: () => Navigator.pop(sheetContext, false),
+              child: AppText(_photos.isEmpty ? '取消' : '完成 (${_photos.length})'))),
+            const SizedBox(width: 10),
+            Expanded(child: FilledButton.icon(
+              onPressed: _photos.length >= _maxPhotos ? null : () => Navigator.pop(sheetContext, true),
+              icon: const Icon(Icons.photo_camera_rounded, size: 19), label: const AppText('继续拍摄'))),
+          ]),
+        ]),
+      )),
+    ),
+  );
+
+  void _previewPhoto(int initialIndex) {
+    var current = initialIndex;
+    final controller = PageController(initialPage: initialIndex);
+    showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: context.tr('关闭'),
+      barrierColor: Colors.black.withValues(alpha: 0.92),
+      transitionDuration: const Duration(milliseconds: 240),
+      transitionBuilder: (context, animation, _, child) => FadeTransition(opacity: animation, child: child),
+      pageBuilder: (dialogContext, _, _) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          if (_photos.isEmpty) return const SizedBox.shrink();
+          current = current.clamp(0, _photos.length - 1);
+          return Scaffold(
+            backgroundColor: Colors.transparent,
+            body: SafeArea(child: Column(children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                child: Row(children: [
+                  CircleButton(icon: Icons.close_rounded, tooltip: '关闭',
+                    onPressed: () => Navigator.pop(dialogContext)),
+                  Expanded(child: Center(child: Text('${current + 1} / ${_photos.length}', style: numStyle(15)))),
+                  CircleButton(
+                    icon: Icons.delete_rounded, tooltip: '移除照片', foreground: rose,
+                    onPressed: () {
+                      setState(() => _photos.removeAt(current));
+                      if (_photos.isEmpty) {
+                        Navigator.pop(dialogContext);
+                      } else {
+                        setDialogState(() => current = current.clamp(0, _photos.length - 1));
+                      }
+                    },
+                  ),
+                ]),
+              ),
+              Expanded(child: PageView.builder(
+                controller: controller,
+                itemCount: _photos.length,
+                onPageChanged: (index) => setDialogState(() => current = index),
+                itemBuilder: (context, index) => InteractiveViewer(
+                  minScale: 0.8, maxScale: 4,
+                  child: Center(child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: ClipRRect(borderRadius: BorderRadius.circular(20),
+                      child: Image.memory(_photos[index].bytes, fit: BoxFit.contain)),
+                  )),
+                ),
+              )),
+            ])),
+          );
+        },
+      ),
+    ).whenComplete(controller.dispose);
   }
 
   void _insertMention([ChatSkill? skill]) {
@@ -198,21 +560,58 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     }
   }
 
+  void _openThread(String id) {
+    ref.read(threadProvider.notifier).state = id;
+    setState(() => _tab = 0);
+  }
+
   @override
   Widget build(BuildContext context) {
     ref.listen(threadProvider, (previous, current) {
       _composer.clear();
-      setState(() => _photo = null);
+      setState(_photos.clear);
       if (_scroll.hasClients) _scroll.jumpTo(0);
     });
+    final journal = ref.watch(journalProvider);
+    return Column(children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+        child: Row(children: [
+          if (Navigator.of(context).canPop())
+            CircleButton(icon: Icons.arrow_back_rounded, tooltip: '返回', onPressed: () => Navigator.of(context).maybePop())
+          else const SizedBox(width: 44),
+          Expanded(child: Center(child: PillTabs(labels: const ['聊天', '会话'], selected: _tab,
+            onChanged: (tab) => setState(() => _tab = tab)))),
+          CircleButton.custom(
+            glyph: const CustomPaint(key: ValueKey('new-chat-outline'), size: Size.square(21), painter: _NewChatPainter()),
+            tooltip: '新建对话',
+            onPressed: () => _openThread(newId())),
+        ]),
+      ),
+      Expanded(child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 320),
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeInCubic,
+        transitionBuilder: (child, animation) => FadeTransition(opacity: animation, child: SlideTransition(
+          position: Tween(begin: Offset(child.key == const ValueKey('sessions') ? 0.06 : -0.06, 0), end: Offset.zero)
+              .animate(animation),
+          child: child,
+        )),
+        child: _tab == 1
+            ? KeyedSubtree(key: const ValueKey('sessions'), child: _Sessions(journal: journal, open: _openThread))
+            : KeyedSubtree(key: const ValueKey('chat'), child: _chat(context, journal)),
+      )),
+    ]);
+  }
+
+  Widget _chat(BuildContext context, AsyncValue<Journal> journal) {
     final configState = ref.watch(configProvider);
     final config = configState.valueOrNull;
-    final journal = ref.watch(journalProvider);
     final thread = ref.watch(threadProvider);
     final running = ref.watch(chatProvider);
     final chat = running.thread == thread ? running : const ChatStatus();
     final compact = MediaQuery.sizeOf(context).width < compactPhoneWidth;
-    final gutter = compact ? 10.0 : 16.0;
+    final gutter = compact ? 12.0 : 16.0;
 
     return LayoutBuilder(builder: (context, viewport) => Column(children: [
       Expanded(child: journal.when(
@@ -221,13 +620,18 @@ class _ChatPageState extends ConsumerState<ChatPage> {
         )),
         data: (data) {
           final messages = data.conversation(thread);
+          if (_primedThread != thread) {
+            _primedThread = thread;
+            _seen.addAll(messages.map((message) => message.id));
+          }
           if (messages.isEmpty && !chat.busy && chat.error == null) {
             return ContentColumn(children: [
-              const SizedBox(height: 25),
               _Welcome(configured: config != null, loading: configState.isLoading, setup: widget.onSetup,
-                sample: _sample, fill: (value) { _composer.text = value; }),
-              const SizedBox(height: 18),
-              DaySummary(journal: data, day: dayKey(DateTime.now())),
+                sample: _sample, fill: (value) {
+                  _composer.text = value;
+                  _composer.selection = TextSelection.collapsed(offset: value.length);
+                  _composerFocus.requestFocus();
+                }),
             ]);
           }
           return ListView.builder(
@@ -236,15 +640,34 @@ class _ChatPageState extends ConsumerState<ChatPage> {
             itemBuilder: (context, index) {
               Widget row;
               if (index == 0) {
-                row = chat.error != null
-                    ? Align(alignment: Alignment.centerLeft, child: AppText(chat.error!, style: const TextStyle(color: amber)))
-                    : chat.busy
-                        ? _MessageView(Message('stream', 'assistant', chat.text.isEmpty ? '正在生成…' : chat.text))
-                        : const SizedBox.shrink();
+                row = AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 250),
+                  layoutBuilder: (current, previous) => Stack(
+                    alignment: Alignment.centerLeft,
+                    children: [...previous, ?current],
+                  ),
+                  child: chat.error != null
+                      ? Align(key: const ValueKey('error'), alignment: Alignment.centerLeft, child: Container(
+                          margin: const EdgeInsets.only(bottom: 12),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                          decoration: BoxDecoration(color: amber.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(16)),
+                          child: AppText(chat.error!, style: const TextStyle(color: amber))))
+                      : chat.busy
+                          ? chat.text.isEmpty
+                              ? const Align(key: ValueKey('typing'), alignment: Alignment.centerLeft, child: Padding(
+                                  padding: EdgeInsets.fromLTRB(4, 6, 0, 20), child: TypingDots(color: accent)))
+                              : _MessageView(key: const ValueKey('stream'), Message('stream', 'assistant', chat.text))
+                          : const SizedBox.shrink(key: ValueKey('idle')),
+                );
               } else if (index > messages.length) {
-                row = Align(alignment: Alignment.centerRight, child: PopupMenuButton<String>(
-                  tooltip: context.tr('对话选项'), enabled: !chat.busy, onSelected: (_) => _clear(),
-                  itemBuilder: (_) => const [PopupMenuItem(value: 'clear', child: AppText('清空对话'))],
+                row = Align(alignment: Alignment.center, child: Padding(
+                  padding: const EdgeInsets.only(bottom: 14),
+                  child: TextButton.icon(
+                    onPressed: chat.busy ? null : _clear,
+                    style: TextButton.styleFrom(foregroundColor: muted),
+                    icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+                    label: const AppText('清空对话'),
+                  ),
                 ));
               } else {
                 final message = messages[messages.length - index];
@@ -261,48 +684,167 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                     if (mounted && edited != null) await _persist(edited, messageId: message.id);
                   },
                 ));
+                final fresh = _seen.add(message.id);
+                row = Reveal(key: ValueKey('m-${message.id}'), enabled: fresh, offset: 18, child: row);
               }
-              return Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 760), child: row));
+              return Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 760),
+                  child: SizedBox(width: double.infinity, child: row),
+                ),
+              );
             },
           );
         },
       )),
       ValueListenableBuilder(valueListenable: _composer, builder: (context, value, _) {
         final active = _activeMention(value);
-        if (active == null || running.busy) return const SizedBox.shrink();
-        final query = active.group(1)!.toLowerCase();
-        final matches = ChatSkill.values.where((skill) =>
-            context.tr(skill.label).toLowerCase().contains(query) ||
+        final query = active?.group(1)!.toLowerCase();
+        final matches = active == null || running.busy ? const <ChatSkill>[] : ChatSkill.values.where((skill) =>
+            context.tr(skill.label).toLowerCase().contains(query!) ||
             skill.label.contains(query) || skill.asset.contains(query)).toList();
-        if (matches.isEmpty) return const SizedBox.shrink();
-        return Padding(padding: EdgeInsets.fromLTRB(gutter, 0, gutter, 4), child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: 760, maxHeight: viewport.maxHeight * 0.40),
-          child: Surface(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4), child: ListView(
-            padding: EdgeInsets.zero, shrinkWrap: true, children: [
-              const Padding(padding: EdgeInsets.fromLTRB(12, 5, 12, 3), child: AppText('技能', style: TextStyle(color: muted))),
-              for (final skill in matches) ListTile(
-                dense: true, leading: Icon(_skillIcon(skill), color: accent), title: AppText(skill.label),
-                onTap: () => _insertMention(skill),
-              ),
-            ],
-          )),
-        ));
+        return AnimatedSize(
+          duration: const Duration(milliseconds: 220), curve: Curves.easeOutCubic,
+          child: matches.isEmpty ? const SizedBox(width: double.infinity) : Padding(
+            padding: EdgeInsets.fromLTRB(gutter, 0, gutter, 6),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: 760, maxHeight: viewport.maxHeight * 0.40),
+              child: Surface(color: raised, padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6), child: ListView(
+                padding: EdgeInsets.zero, shrinkWrap: true, children: [
+                  const Padding(padding: EdgeInsets.fromLTRB(12, 4, 12, 4), child: AppText('技能', style: TextStyle(color: muted))),
+                  for (final skill in matches) ListTile(
+                    dense: true, leading: Icon(_skillIcon(skill), color: accent), title: AppText(skill.label),
+                    onTap: () => _insertMention(skill),
+                  ),
+                ],
+              )),
+            ),
+          ),
+        );
       }),
       SafeArea(top: false, child: Padding(
-        padding: EdgeInsets.fromLTRB(gutter, 4, gutter, 8),
-        child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 760), child: Surface(
-          padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            if (config == null && !configState.isLoading)
-              Align(alignment: Alignment.centerLeft, child: TextButton.icon(onPressed: widget.onSetup, icon: const Icon(Icons.key_outlined, size: 17),
-                label: const AppText('配置 API Key'),
-              )),
-            if (_photo case final photo?)
-              Align(alignment: Alignment.centerLeft, child: Row(mainAxisSize: MainAxisSize.min, children: [
-                ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.memory(photo, width: 48, height: 44, fit: BoxFit.cover)),
-                IconButton(tooltip: context.tr('移除照片'), onPressed: () => setState(() => _photo = null), icon: const Icon(Icons.close)),
-              ])),
-            CallbackShortcuts(
+        padding: EdgeInsets.fromLTRB(gutter, 4, gutter, 10),
+        child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 760), child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (config == null && !configState.isLoading)
+            Align(alignment: Alignment.centerLeft, child: TextButton.icon(onPressed: widget.onSetup, icon: const Icon(Icons.key_rounded, size: 17),
+              label: const AppText('配置 API Key'),
+            )),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 260), curve: Curves.easeOutCubic,
+            child: _photos.isEmpty ? const SizedBox(width: double.infinity) : _PhotoStrip(
+              photos: _photos,
+              preview: _previewPhoto,
+              remove: (index) => setState(() => _photos.removeAt(index)),
+              addGallery: _pickingPhoto || _photos.length >= _maxPhotos ? null : _pickGallery,
+              addCamera: _pickingPhoto || !_canTakePhoto || _photos.length >= _maxPhotos ? null : _captureBurst,
+            ),
+          ),
+          ListenableBuilder(
+            listenable: _composerFocus,
+            builder: (context, child) => AnimatedContainer(
+              key: const ValueKey('chat-composer-frame'),
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
+              padding: _composerFocus.hasFocus
+                  ? const EdgeInsets.fromLTRB(8, 4, 8, 6)
+                  : const EdgeInsets.all(6),
+              decoration: BoxDecoration(
+                color: panel,
+                borderRadius: BorderRadius.circular(_composerFocus.hasFocus ? 14 : 28),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
+              ),
+              child: Stack(
+                children: [
+                  AnimatedPadding(
+                    duration: const Duration(milliseconds: 180),
+                    curve: Curves.easeOutCubic,
+                    padding: _composerFocus.hasFocus
+                        ? const EdgeInsets.only(bottom: 42)
+                        : const EdgeInsets.symmetric(horizontal: 42),
+                    child: ConstrainedBox(
+                      key: const ValueKey('chat-composer-input'),
+                      constraints: const BoxConstraints(minHeight: 42),
+                      child: child,
+                    ),
+                  ),
+                  Positioned(
+                    key: const ValueKey('chat-attach-button'),
+                    left: 0,
+                    bottom: 0,
+                    width: 42,
+                    height: 42,
+                    child: Builder(
+                      builder: (buttonContext) => IconButton(
+                        tooltip: context.tr('添加到对话'),
+                        style: IconButton.styleFrom(
+                          backgroundColor: raised,
+                          fixedSize: const Size(42, 42),
+                        ),
+                        icon: AnimatedRotation(
+                          turns: _menuOpen ? 0.125 : 0,
+                          duration: const Duration(milliseconds: 250),
+                          curve: Curves.easeOutBack,
+                          child: const Icon(Icons.add_rounded, size: 24),
+                        ),
+                        onPressed: _pickingPhoto || running.busy
+                            ? null
+                            : () => _showAttachmentMenu(buttonContext),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    key: const ValueKey('chat-send-button'),
+                    right: 0,
+                    bottom: 0,
+                    width: 42,
+                    height: 42,
+                    child: ValueListenableBuilder(
+                      valueListenable: _composer,
+                      builder: (context, value, _) {
+                        final ready =
+                            chat.busy ||
+                            !(running.busy ||
+                                config == null ||
+                                (value.text.trim().isEmpty && _photos.isEmpty) ||
+                                value.text.trim() == '@');
+                        return AnimatedScale(
+                          scale: ready ? 1 : 0.9,
+                          duration: const Duration(milliseconds: 220),
+                          curve: Curves.easeOutBack,
+                          child: IconButton.filled(
+                            tooltip: context.tr(chat.busy ? '停止生成' : '发送'),
+                            style: IconButton.styleFrom(
+                              backgroundColor: accent,
+                              foregroundColor: onAccent,
+                              disabledBackgroundColor: raised,
+                              disabledForegroundColor: muted,
+                              fixedSize: const Size(42, 42),
+                            ),
+                            onPressed: chat.busy
+                                ? ref.read(chatProvider.notifier).stop
+                                : ready
+                                ? _send
+                                : null,
+                            icon: AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 200),
+                              transitionBuilder: (child, animation) =>
+                                  ScaleTransition(scale: animation, child: child),
+                              child: Icon(
+                                chat.busy
+                                    ? Icons.stop_rounded
+                                    : Icons.arrow_upward_rounded,
+                                key: ValueKey(chat.busy),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            child: CallbackShortcuts(
               bindings: {
                 const SingleActivator(LogicalKeyboardKey.enter, control: true): _send,
                 const SingleActivator(LogicalKeyboardKey.enter, meta: true): _send,
@@ -311,37 +853,32 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                 controller: _composer,
                 focusNode: _composerFocus,
                 minLines: 1,
-                maxLines: viewport.maxHeight < 340 ? 2 : compact ? 3 : 4,
+                maxLines: viewport.maxHeight < 340
+                    ? 2
+                    : compact
+                    ? 4
+                    : 5,
                 inputFormatters: [LengthLimitingTextInputFormatter(5000)],
                 textCapitalization: TextCapitalization.sentences,
+                textAlignVertical: TextAlignVertical.center,
                 decoration: const InputDecoration(
-                  hint: AppText('记录饮食、训练，或提问…'),
+                  hint: AppText(
+                    '记饮食、训练、体重，或直接提问…',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: Color(0xFF68756E)),
+                  ),
+                  isDense: true,
                   filled: false,
                   border: InputBorder.none,
                   enabledBorder: InputBorder.none,
                   focusedBorder: InputBorder.none,
-                  contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                  contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 ),
               ),
             ),
-            Row(children: [
-              Builder(builder: (buttonContext) => IconButton(
-                tooltip: context.tr('添加到对话'),
-                icon: const Icon(Icons.add, size: 25),
-                onPressed: _pickingPhoto || running.busy ? null : () => _showAttachmentMenu(buttonContext),
-              )),
-              const Spacer(),
-              ValueListenableBuilder(valueListenable: _composer, builder: (context, value, _) {
-                return IconButton.filled(
-                  tooltip: context.tr(chat.busy ? '停止生成' : '发送'),
-                  onPressed: chat.busy ? ref.read(chatProvider.notifier).stop
-                      : running.busy || config == null || (value.text.trim().isEmpty && _photo == null) || value.text.trim() == '@' ? null : _send,
-                  icon: Icon(chat.busy ? Icons.stop_rounded : Icons.arrow_upward_rounded),
-                );
-              }),
-            ]),
-          ]),
-        )),
+          ),
+        ])),
       )),
     ]));
   }
@@ -362,6 +899,432 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   }
 }
 
+class _NewChatPainter extends CustomPainter {
+  const _NewChatPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final stroke = Paint()
+      ..color = ink
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.4
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    canvas.save();
+    canvas.scale(size.width / 24, size.height / 24);
+    final box = Path()
+      ..moveTo(12, 4)
+      ..lineTo(5, 4)
+      ..quadraticBezierTo(3, 4, 3, 6)
+      ..lineTo(3, 19)
+      ..quadraticBezierTo(3, 21, 5, 21)
+      ..lineTo(18, 21)
+      ..quadraticBezierTo(20, 21, 20, 19)
+      ..lineTo(20, 12);
+    final pen = Path()
+      ..moveTo(9, 15)
+      ..lineTo(10, 11.5)
+      ..lineTo(18.5, 3)
+      ..quadraticBezierTo(19.5, 2, 20.5, 3)
+      ..lineTo(21, 3.5)
+      ..quadraticBezierTo(22, 4.5, 21, 5.5)
+      ..lineTo(12.5, 14)
+      ..close();
+    canvas.drawPath(box, stroke);
+    canvas.drawPath(pen, stroke);
+    canvas.drawLine(const Offset(17, 4.5), const Offset(19.5, 7), stroke);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _NewChatPainter oldDelegate) => false;
+}
+
+class _PhotoStrip extends StatelessWidget {
+  const _PhotoStrip({required this.photos, required this.preview, required this.remove,
+    required this.addGallery, required this.addCamera});
+  final List<_Photo> photos;
+  final ValueChanged<int> preview;
+  final ValueChanged<int> remove;
+  final VoidCallback? addGallery;
+  final VoidCallback? addCamera;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: SizedBox(height: 76, child: ListView(
+      scrollDirection: Axis.horizontal,
+      children: [
+        for (var index = 0; index < photos.length; index++)
+          Padding(
+            key: ObjectKey(photos[index]),
+            padding: const EdgeInsets.only(right: 8, top: 6),
+            child: Stack(clipBehavior: Clip.none, children: [
+              Pressable(
+                scale: 0.94,
+                onTap: () => preview(index),
+                child: ClipRRect(borderRadius: BorderRadius.circular(16),
+                  child: Image.memory(
+                    photos[index].bytes,
+                    width: 64,
+                    height: 64,
+                    cacheWidth: 160,
+                    gaplessPlayback: true,
+                    fit: BoxFit.cover,
+                  )),
+              ),
+              Positioned(left: 4, bottom: 4, child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(6)),
+                child: Text('${index + 1}', style: numStyle(10, color: ink, weight: FontWeight.w600)),
+              )),
+              Positioned(right: -6, top: -6, child: Pressable(
+                semanticLabel: context.tr('移除照片'),
+                onTap: () => remove(index),
+                child: Container(
+                  width: 22, height: 22,
+                  decoration: BoxDecoration(color: canvas, shape: BoxShape.circle, border: Border.all(color: border)),
+                  child: const Icon(Icons.close_rounded, size: 14, color: ink),
+                ),
+              )),
+            ]),
+          ),
+        if (addCamera != null)
+          Padding(padding: const EdgeInsets.only(right: 8, top: 6), child: Pressable(onTap: addCamera,
+            semanticLabel: context.tr('继续拍摄'),
+            child: Container(
+              width: 64, height: 64,
+              decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: border)),
+              child: const Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                Icon(Icons.photo_camera_outlined, size: 20, color: accent),
+                SizedBox(height: 2),
+                AppText('连拍', style: TextStyle(fontSize: 11, color: muted)),
+              ]),
+            ),
+          )),
+        if (addGallery != null)
+          Padding(padding: const EdgeInsets.only(top: 6), child: Pressable(onTap: addGallery, semanticLabel: context.tr('添加照片'),
+            child: Container(
+              width: 64, height: 64,
+              decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: border)),
+              child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                const Icon(Icons.add_photo_alternate_outlined, size: 20, color: muted),
+                Text('${photos.length}/$_maxPhotos', style: numStyle(11, color: muted, weight: FontWeight.w500)),
+              ]),
+            ),
+          )),
+      ],
+    )),
+  );
+}
+
+class _Sessions extends ConsumerStatefulWidget {
+  const _Sessions({required this.journal, required this.open});
+  final AsyncValue<Journal> journal;
+  final ValueChanged<String> open;
+
+  @override
+  ConsumerState<_Sessions> createState() => _SessionsState();
+}
+
+class _SessionsState extends ConsumerState<_Sessions> {
+  String? _revealed;
+  String? _draggingThread;
+  double _dragWidth = 0;
+
+  bool _isBusy(String thread) {
+    final status = ref.read(chatProvider);
+    return status.busy && status.thread == thread;
+  }
+
+  Future<void> _rename(String thread, String title) async {
+    var draft = title;
+    final edited = await showDialog<String>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          final valid =
+              draft.trim().isNotEmpty &&
+              draft.trim().length <= maxConversationTitleLength;
+          void save() => Navigator.pop(context, draft.trim());
+          return AlertDialog(
+            title: const AppText('编辑标题'),
+            content: TextFormField(
+              initialValue: title,
+              autofocus: true,
+              maxLength: maxConversationTitleLength,
+              textInputAction: TextInputAction.done,
+              decoration: InputDecoration(labelText: context.tr('会话标题')),
+              onChanged: (value) => setDialogState(() => draft = value),
+              onFieldSubmitted: (_) {
+                if (valid) save();
+              },
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const AppText('取消'),
+              ),
+              FilledButton(
+                onPressed: valid ? save : null,
+                child: const AppText('确认保存'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (edited == null || !mounted || _isBusy(thread)) return;
+    try {
+      await ref.read(storeProvider).renameConversation(thread, edited);
+      if (!mounted) return;
+      ref.invalidate(journalProvider);
+      setState(() => _revealed = null);
+    } catch (_) {
+      if (mounted) notify(context, '无法保存修改');
+    }
+  }
+
+  Future<void> _delete(String thread) async {
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const AppText('删除会话？'),
+        content: const AppText('聊天消息和未确认卡片将被删除。你仍可在记录页查看已保存的日志。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const AppText('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: FilledButton.styleFrom(backgroundColor: rose),
+            child: const AppText('删除'),
+          ),
+        ],
+      ),
+    );
+    if (accepted != true || !mounted || _isBusy(thread)) return;
+    try {
+      await ref.read(storeProvider).clearChat(thread);
+      if (!mounted) return;
+      if (ref.read(threadProvider) == thread) {
+        ref.read(threadProvider.notifier).state = newId();
+      }
+      ref.invalidate(journalProvider);
+      setState(() => _revealed = null);
+    } catch (_) {
+      if (mounted) notify(context, '删除失败');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final current = ref.watch(threadProvider);
+    final running = ref.watch(chatProvider);
+    final history =
+        widget.journal.valueOrNull?.conversations.entries.toList() ?? const [];
+    return ContentColumn(
+      children: [
+        Reveal(
+          child: FilledButton.icon(
+            onPressed: () => widget.open(newId()),
+            icon: const Icon(Icons.add_rounded),
+            label: const AppText('新建对话'),
+          ),
+        ),
+        const SizedBox(height: 14),
+        if (history.isEmpty)
+          const Reveal(
+            delay: Duration(milliseconds: 80),
+            child: Surface(
+              child: Column(
+                children: [
+                  Icon(Icons.forum_outlined, size: 36, color: muted),
+                  SizedBox(height: 8),
+                  AppText('暂无对话', style: TextStyle(color: muted)),
+                ],
+              ),
+            ),
+          ),
+        for (var index = 0; index < history.length; index++)
+          Reveal(
+            key: ValueKey(history[index].key),
+            delay: Duration(milliseconds: 40 * index.clamp(0, 12)),
+            offset: 14,
+            child: _sessionRow(history[index], current, running),
+          ),
+      ],
+    );
+  }
+
+  Widget _sessionRow(
+    MapEntry<String, String> session,
+    String current,
+    ChatStatus running,
+  ) {
+    final thread = session.key;
+    final title =
+        widget.journal.valueOrNull?.conversationTitles[thread] ??
+        context.tr(session.value);
+    final selected = thread == current;
+    final revealed = _revealed == thread;
+    final enabled = !running.busy || running.thread != thread;
+    final dragging = _draggingThread == thread;
+    const actionWidth = 92.0;
+    void setRevealed(bool value) =>
+        setState(() => _revealed = value ? thread : null);
+    Widget action(
+      String label,
+      IconData icon,
+      Color foreground,
+      Color fill,
+      VoidCallback onPressed,
+    ) => Expanded(
+          child: IconButton(
+            tooltip: context.tr(label),
+            onPressed: enabled ? onPressed : null,
+            style: IconButton.styleFrom(
+              padding: EdgeInsets.zero,
+              foregroundColor: foreground,
+              minimumSize: const Size(44, 48),
+            ),
+            icon: SizedBox.square(
+              dimension: 32,
+              child: DecoratedBox(
+                decoration: BoxDecoration(color: fill, shape: BoxShape.circle),
+                child: Center(child: Icon(icon, size: 16)),
+              ),
+            ),
+          ),
+        );
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => revealed ? setRevealed(false) : widget.open(thread),
+        onHorizontalDragStart: (_) => setState(() {
+          _draggingThread = thread;
+          _dragWidth = revealed ? actionWidth : 0;
+          if (!revealed) _revealed = null;
+        }),
+        onHorizontalDragUpdate: (details) => setState(() {
+          _dragWidth = (_dragWidth - (details.primaryDelta ?? 0)).clamp(
+            0.0,
+            actionWidth,
+          );
+        }),
+        onHorizontalDragEnd: (details) {
+          final velocity = details.primaryVelocity ?? 0;
+          final open =
+              velocity < -250 ||
+              (velocity <= 250 && _dragWidth >= actionWidth * 0.4);
+          setState(() {
+            _draggingThread = null;
+            _revealed = open ? thread : null;
+          });
+        },
+        onHorizontalDragCancel: () => setState(() => _draggingThread = null),
+        onLongPress: () => setRevealed(!revealed),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          constraints: const BoxConstraints(minHeight: 60),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(
+            color: selected
+                ? Color.alphaBlend(accent.withValues(alpha: 0.08), panel)
+                : panel,
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 10,
+                  ),
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              TweenAnimationBuilder<double>(
+                tween: Tween(
+                  end: dragging
+                      ? _dragWidth
+                      : revealed
+                      ? actionWidth
+                      : 0.0,
+                ),
+                duration: dragging
+                    ? Duration.zero
+                    : const Duration(milliseconds: 180),
+                curve: Curves.easeOutCubic,
+                builder: (context, width, actions) {
+                  if (width == 0) {
+                    return const Icon(
+                      Icons.chevron_right_rounded,
+                      color: muted,
+                    );
+                  }
+                  return SizedBox(
+                    key: ValueKey('session-actions-$thread'),
+                    width: width.clamp(24.0, actionWidth),
+                    height: 48,
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: SizedBox(
+                        width: width,
+                        child: ClipRect(
+                          child: OverflowBox(
+                            minWidth: actionWidth,
+                            maxWidth: actionWidth,
+                            alignment: Alignment.centerRight,
+                            child: IgnorePointer(
+                              ignoring: dragging || !revealed,
+                              child: actions,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+                child: Row(
+                  children: [
+                    action(
+                      '编辑标题',
+                      Icons.edit_outlined,
+                      ink,
+                      Colors.white.withValues(alpha: 0.06),
+                      () => _rename(thread, title),
+                    ),
+                    const SizedBox(width: 4),
+                    action(
+                      '删除会话',
+                      Icons.delete_outline_rounded,
+                      rose,
+                      rose.withValues(alpha: 0.10),
+                      () => _delete(thread),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 RegExpMatch? _activeMention(TextEditingValue value) {
   if (!value.selection.isCollapsed || !value.selection.isValid) return null;
   final prefix = value.text.substring(0, value.selection.extentOffset);
@@ -371,23 +1334,26 @@ RegExpMatch? _activeMention(TextEditingValue value) {
 }
 
 IconData _skillIcon(ChatSkill skill) => switch (skill) {
-  ChatSkill.diet => Icons.restaurant_rounded,
+  ChatSkill.diet => Icons.rice_bowl_rounded,
   ChatSkill.workout => Icons.fitness_center_rounded,
-  ChatSkill.weight => Icons.monitor_weight_outlined,
+  ChatSkill.weight => Icons.monitor_weight_rounded,
 };
 
-Widget _menuItem(String label, IconData icon, VoidCallback onPressed) => TextButton.icon(
+Widget _menuItem(String label, IconData icon, VoidCallback onPressed) => TextButton(
   onPressed: onPressed,
   style: TextButton.styleFrom(
-    minimumSize: const Size(0, 50),
+    minimumSize: const Size(0, 54),
     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
     alignment: Alignment.centerLeft,
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
     foregroundColor: ink,
-    overlayColor: accent,
   ),
-  icon: CircleAvatar(radius: 16, backgroundColor: panel, child: Icon(icon, color: accent, size: 18)),
-  label: AppText(label),
+  child: Row(children: [
+    Container(width: 38, height: 38, decoration: const BoxDecoration(color: panel, shape: BoxShape.circle),
+      child: Icon(icon, color: ink, size: 19)),
+    const SizedBox(width: 14),
+    Expanded(child: AppText(label, style: const TextStyle(fontSize: 15))),
+  ]),
 );
 
 String? _imageType(Uint8List data) {
@@ -395,7 +1361,9 @@ String? _imageType(Uint8List data) {
   if (data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff) return 'image/jpeg';
   if (data[0] == 0x89 && ascii.decode(data.sublist(1, 4), allowInvalid: true) == 'PNG') return 'image/png';
   if (ascii.decode(data.sublist(0, 4), allowInvalid: true) == 'RIFF' &&
-      ascii.decode(data.sublist(8, 12), allowInvalid: true) == 'WEBP') return 'image/webp';
+      ascii.decode(data.sublist(8, 12), allowInvalid: true) == 'WEBP') {
+    return 'image/webp';
+  }
   return null;
 }
 
@@ -409,29 +1377,60 @@ class _Welcome extends StatelessWidget {
   final ValueChanged<String> fill;
 
   @override
-  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-    const Icon(Icons.eco_outlined, color: accent, size: 30),
-    const SizedBox(height: 12),
-    AppText('今天怎么吃，怎么练？', style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w700)),
-    const SizedBox(height: 20),
-    if (!loading && !configured)
-      Surface(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+  Widget build(BuildContext context) {
+    final body = Theme.of(context).textTheme.bodyLarge?.copyWith(height: 1.7);
+    final suggestions = [
+      ('记午餐', Icons.rice_bowl_rounded, '@记饮食 午餐吃了'),
+      ('记训练', Icons.fitness_center_rounded, '@记训练 今天练了'),
+      ('今天还剩多少热量', Icons.local_fire_department_rounded, '今天还剩多少热量？'),
+      ('调整摄入方案', Icons.tune_rounded, '帮我调整一下摄入方案'),
+    ];
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const SizedBox(height: 8),
+      Container(
+        width: 44, height: 44,
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(colors: [Color(0xFF2BE3A0), Color(0xFF119966)]),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: const Icon(Icons.auto_awesome_rounded, color: onAccent, size: 22),
+      ),
+      const SizedBox(height: 16),
+      AppText('你好！发送文字、食物照片，或用 @记饮食 / @记训练 / @记体重 生成草稿。'
+        '也可以直接问我「今天还剩多少热量」或「调整我的摄入方案」。', style: body),
+      const SizedBox(height: 20),
+      if (!loading && !configured)
+        Surface(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const AppText('先连接一个模型，就可以开始对话。', style: TextStyle(color: muted)),
+          const SizedBox(height: 12),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            FilledButton.icon(onPressed: setup, icon: const Icon(Icons.key_rounded, size: 18), label: const AppText('配置模型')),
+            OutlinedButton(onPressed: sample, child: const AppText('查看示例')),
+          ]),
+        ]))
+      else if (configured)
         Wrap(spacing: 8, runSpacing: 8, children: [
-          FilledButton.icon(onPressed: setup, icon: const Icon(Icons.key_outlined, size: 18), label: const AppText('配置模型')),
-          TextButton(onPressed: sample, child: const AppText('查看示例')),
+          for (var i = 0; i < suggestions.length; i++)
+            Reveal(delay: Duration(milliseconds: 120 + 60 * i), offset: 12, child: Pressable(
+              onTap: () => fill(suggestions[i].$3),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(99),
+                  border: Border.all(color: border)),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(suggestions[i].$2, size: 16, color: accent),
+                  const SizedBox(width: 6),
+                  AppText(suggestions[i].$1),
+                ]),
+              ),
+            )),
         ]),
-      ]))
-    else if (configured)
-      Wrap(spacing: 9, runSpacing: 8, children: [
-        OutlinedButton(child: const AppText('记午餐'), onPressed: () => fill('帮我记午餐：')),
-        OutlinedButton(child: const AppText('记训练'), onPressed: () => fill('我今天练了')),
-        OutlinedButton(child: const AppText('问营养'), onPressed: () => fill('怎么估算外食的热量？')),
-      ]),
-  ]);
+    ]);
+  }
 }
 
 class _MessageView extends StatelessWidget {
-  const _MessageView(this.message, {this.card});
+  const _MessageView(this.message, {super.key, this.card});
   final Message message;
   final Widget? card;
 
@@ -439,29 +1438,77 @@ class _MessageView extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     if (message.role == 'user') {
+      final photoTag = RegExp(r'［(已发送(?:\s*\d+\s*张)?照片)］');
+      final match = photoTag.firstMatch(message.text);
+      final cleanText = message.text.replaceAll(photoTag, '').trim();
       return Align(alignment: Alignment.centerRight, child: Container(
         constraints: const BoxConstraints(maxWidth: 530),
-        margin: const EdgeInsets.only(left: 28, bottom: 17),
+        margin: const EdgeInsets.only(left: 40, bottom: 16),
         padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 11),
-        decoration: BoxDecoration(color: raised, borderRadius: BorderRadius.circular(17)),
-        child: SelectableText(message.text, style: theme.textTheme.bodyLarge),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(colors: [const Color(0xFF1C4A3D), const Color(0xFF173A31).withValues(alpha: 0.95)]),
+          borderRadius: const BorderRadius.only(topLeft: Radius.circular(20), topRight: Radius.circular(20),
+            bottomLeft: Radius.circular(20), bottomRight: Radius.circular(6)),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          if (cleanText.isNotEmpty) SelectableText(cleanText, style: theme.textTheme.bodyLarge),
+          if (match != null) ...[
+            if (cleanText.isNotEmpty) const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+              decoration: BoxDecoration(color: Colors.black26, borderRadius: BorderRadius.circular(99)),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                const Icon(Icons.photo_library_rounded, size: 14, color: accent),
+                const SizedBox(width: 5),
+                AppText(match.group(1)!, style: theme.textTheme.bodySmall?.copyWith(color: ink)),
+              ]),
+            ),
+          ],
+        ]),
       ));
     }
     return Padding(
-      padding: const EdgeInsets.only(bottom: 18),
+      padding: const EdgeInsets.only(bottom: 18, right: 12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (message.text.isNotEmpty)
           MarkdownBody(
             data: message.text,
             selectable: true,
-            styleSheet: MarkdownStyleSheet.fromTheme(theme).copyWith(p: theme.textTheme.bodyLarge),
+            styleSheet: MarkdownStyleSheet.fromTheme(theme).copyWith(
+              p: theme.textTheme.bodyLarge?.copyWith(height: 1.65),
+              code: theme.textTheme.bodyMedium?.copyWith(backgroundColor: raised, fontFamily: 'monospace'),
+              codeblockDecoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(12)),
+              blockquoteDecoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(12),
+                border: const Border(left: BorderSide(color: accent, width: 3))),
+            ),
             imageBuilder: (uri, title, alt) => Text(alt ?? '图片'),
           ),
-        if (message.text.isNotEmpty && card != null) const SizedBox(height: 10),
+        if (message.text.isNotEmpty && card != null) const SizedBox(height: 12),
         if (card != null) card!,
       ]),
     );
   }
+}
+
+class _StatusPill extends StatelessWidget {
+  const _StatusPill({super.key, required this.confirmed});
+  final bool confirmed;
+
+  @override
+  Widget build(BuildContext context) => AnimatedContainer(
+    duration: const Duration(milliseconds: 300),
+    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+    decoration: BoxDecoration(
+      color: (confirmed ? accent : amber).withValues(alpha: 0.14),
+      borderRadius: BorderRadius.circular(99),
+    ),
+    child: Row(mainAxisSize: MainAxisSize.min, children: [
+      Icon(confirmed ? Icons.check_circle_rounded : Icons.schedule_rounded, size: 13, color: confirmed ? accent : amber),
+      const SizedBox(width: 4),
+      AppText(confirmed ? '已确认' : '待确认',
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(color: confirmed ? accent : amber, fontWeight: FontWeight.w600)),
+    ]),
+  );
 }
 
 class _SettingsCard extends StatelessWidget {
@@ -490,15 +1537,20 @@ class _SettingsCard extends StatelessWidget {
       _ => '$raw',
     };
     return Surface(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      AppText(profile != null ? '修改身体资料' : '修改摄入方案',
-        style: Theme.of(context).textTheme.titleMedium),
-      const SizedBox(height: 8),
+      Row(children: [
+        Icon(profile != null ? Icons.person_rounded : Icons.tune_rounded, size: 18, color: accent),
+        const SizedBox(width: 8),
+        Expanded(child: AppText(profile != null ? '修改身体资料' : '修改摄入方案',
+          style: Theme.of(context).textTheme.titleMedium)),
+      ]),
+      const SizedBox(height: 10),
       if (profile != null)
         for (final field in labels.entries)
           if (draft.after[field.key] != draft.before?[field.key])
-            AppText('${field.value} · ${value(field.key, draft.after[field.key])}'),
+            Padding(padding: const EdgeInsets.only(bottom: 4),
+              child: AppText('${field.value} · ${value(field.key, draft.after[field.key])}')),
       if (plan != null) ...[
-        Text(plan.name),
+        Text(plan.name, style: const TextStyle(fontWeight: FontWeight.w600)),
         for (var index = 0; index < plan.targets.length; index++)
           Padding(
             padding: const EdgeInsets.only(top: 6),
@@ -506,16 +1558,19 @@ class _SettingsCard extends StatelessWidget {
               '${plan.isWeekly ? '周${'一二三四五六日'[index]}' : '每日相同'} · '
               '${plan.targets[index].calories?.round() ?? '自动'} kcal\n'
               '碳水 ${amount(plan.targets[index].carbs)}% · 蛋白质 ${amount(plan.targets[index].protein)}% · 脂肪 ${amount(plan.targets[index].fat)}%',
+              style: const TextStyle(color: muted),
             ),
           ),
         if (draft.before?['activeId'] != plans?.activeId)
-          const AppText('确认后启用此方案'),
+          const Padding(padding: EdgeInsets.only(top: 6), child: AppText('确认后启用此方案')),
       ],
-      const SizedBox(height: 10),
-      if (message.confirmed)
-        const AppText('已确认', style: TextStyle(color: accent))
-      else
-        FilledButton(onPressed: saving ? null : confirm, child: const AppText('确认修改')),
+      const SizedBox(height: 12),
+      AnimatedSwitcher(
+        duration: const Duration(milliseconds: 300),
+        child: message.confirmed
+            ? const _StatusPill(key: ValueKey('done'), confirmed: true)
+            : FilledButton(key: const ValueKey('confirm'), onPressed: saving ? null : confirm, child: const AppText('确认修改')),
+      ),
     ]));
   }
 }
@@ -532,20 +1587,31 @@ class _RecordCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Surface(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
     Row(children: [
-      Expanded(child: AppText(entry.title, style: Theme.of(context).textTheme.titleMedium)),
+      Container(
+        width: 34, height: 34,
+        decoration: BoxDecoration(color: entryColor(entry.kind).withValues(alpha: 0.16), borderRadius: BorderRadius.circular(11)),
+        child: Icon(entryIcon(entry.kind), size: 18, color: entryColor(entry.kind)),
+      ),
+      const SizedBox(width: 10),
+      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        AppText(entry.title, style: Theme.of(context).textTheme.titleMedium),
+        Text(entry.day, style: Theme.of(context).textTheme.bodySmall),
+      ])),
       const SizedBox(width: 6),
-      AppText(confirmed ? '已确认' : '待确认', style: Theme.of(context).textTheme.bodySmall?.copyWith(color: confirmed ? accent : amber)),
+      _StatusPill(confirmed: confirmed),
     ]),
-    const SizedBox(height: 3),
-    Text(entry.day, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: muted)),
-    const SizedBox(height: 12),
+    const SizedBox(height: 14),
     EntryDetails(entry: entry),
-    if (!confirmed) ...[
-      const SizedBox(height: 12),
-      Wrap(spacing: 8, runSpacing: 8, children: [
-        FilledButton(onPressed: saving ? null : confirm, child: const AppText('确认记录')),
-        OutlinedButton(onPressed: saving ? null : edit, child: const AppText('修改')),
-      ]),
-    ],
+    AnimatedSize(
+      duration: const Duration(milliseconds: 280), curve: Curves.easeOutCubic,
+      child: confirmed ? const SizedBox(width: double.infinity) : Padding(
+        padding: const EdgeInsets.only(top: 14),
+        child: Row(children: [
+          Expanded(child: FilledButton(onPressed: saving ? null : confirm, child: const AppText('确认记录'))),
+          const SizedBox(width: 8),
+          Expanded(child: OutlinedButton(onPressed: saving ? null : edit, child: const AppText('修改'))),
+        ]),
+      ),
+    ),
   ]));
 }

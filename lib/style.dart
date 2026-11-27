@@ -1,18 +1,38 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'language.dart';
+import 'motion.dart';
 
-const canvas = Color(0xFF141519);
-const panel = Color(0xFF1D2025);
-const raised = Color(0xFF272B31);
-const border = Color(0xFF333840);
-const ink = Color(0xFFEAECEF);
-const muted = Color(0xFFA7AFB8);
-const accent = Color(0xFFB8E998);
-const amber = Color(0xFFF1C68A);
+// Base palette: a deep green-black canvas with soft layered surfaces.
+const canvas = Color(0xFF0A0F0D);
+const panel = Color(0xFF141A18);
+const raised = Color(0xFF1E2522);
+const border = Color(0xFF26302C);
+const ink = Color(0xFFEDF2EF);
+const muted = Color(0xFF8D9993);
+const accent = Color(0xFF1ED38A);
+const amber = Color(0xFFF5C542);
+const violet = Color(0xFFA47CF3);
+const rose = Color(0xFFF2667F);
+const sky = Color(0xFF6FB6FF);
+const onAccent = Color(0xFF03150C);
+
+/// Colours used for macronutrients everywhere in the app.
+const proteinColor = accent;
+const carbsColor = amber;
+const fatColor = violet;
+
 const compactPhoneWidth = 400.0;
 const _fontFallback = [
   'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei',
 ];
+
+/// Tabular numbers keep animated counters from jittering.
+const numFeatures = [FontFeature.tabularFigures()];
+
+TextStyle numStyle(double size, {Color color = ink, FontWeight weight = FontWeight.w700}) => TextStyle(
+  fontSize: size, color: color, fontWeight: weight, fontFeatures: numFeatures,
+  letterSpacing: -0.3, height: 1.1,
+);
 
 class FloatingField extends StatelessWidget {
   const FloatingField({super.key, required this.child});
@@ -29,16 +49,72 @@ class FloatingField extends StatelessWidget {
 
 ThemeData appTheme({bool compact = false}) {
   final colors = ColorScheme.fromSeed(seedColor: accent, brightness: Brightness.dark).copyWith(
-    primary: accent, onPrimary: const Color(0xFF192411), surface: panel,
+    primary: accent, onPrimary: onAccent, secondary: amber, surface: panel,
     onSurface: ink, outline: border, onSurfaceVariant: muted,
+    surfaceContainerHighest: raised, surfaceContainerHigh: raised, surfaceContainer: panel,
+    surfaceContainerLow: panel, surfaceContainerLowest: canvas,
   );
+  final pill = RoundedRectangleBorder(borderRadius: BorderRadius.circular(999));
+  final inputBorder = OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none);
   final base = ThemeData(
     colorScheme: colors,
     scaffoldBackgroundColor: canvas,
     useMaterial3: true,
     dividerColor: border,
-    appBarTheme: const AppBarTheme(backgroundColor: canvas, surfaceTintColor: Colors.transparent),
-    dialogTheme: const DialogThemeData(backgroundColor: panel, surfaceTintColor: Colors.transparent),
+    splashFactory: InkRipple.splashFactory,
+    pageTransitionsTheme: const PageTransitionsTheme(builders: {
+      TargetPlatform.android: SmoothPageTransitionsBuilder(),
+      TargetPlatform.iOS: SmoothPageTransitionsBuilder(),
+      TargetPlatform.windows: SmoothPageTransitionsBuilder(),
+      TargetPlatform.macOS: SmoothPageTransitionsBuilder(),
+      TargetPlatform.linux: SmoothPageTransitionsBuilder(),
+      TargetPlatform.fuchsia: SmoothPageTransitionsBuilder(),
+    }),
+    appBarTheme: const AppBarTheme(backgroundColor: canvas, surfaceTintColor: Colors.transparent, elevation: 0,
+      scrolledUnderElevation: 0, centerTitle: false),
+    dialogTheme: DialogThemeData(backgroundColor: panel, surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24))),
+    bottomSheetTheme: const BottomSheetThemeData(backgroundColor: panel, surfaceTintColor: Colors.transparent,
+      showDragHandle: true, dragHandleColor: border,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28)))),
+    popupMenuTheme: PopupMenuThemeData(color: raised, surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
+    snackBarTheme: SnackBarThemeData(behavior: SnackBarBehavior.floating, backgroundColor: raised,
+      contentTextStyle: const TextStyle(color: ink),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
+    filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(
+      backgroundColor: accent, foregroundColor: onAccent, disabledBackgroundColor: raised,
+      minimumSize: const Size(64, 48), shape: pill,
+      textStyle: const TextStyle(fontWeight: FontWeight.w700, fontFamilyFallback: _fontFallback),
+    )),
+    outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(
+      foregroundColor: ink, backgroundColor: raised, side: BorderSide.none,
+      minimumSize: const Size(64, 44), shape: pill,
+    )),
+    textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(foregroundColor: accent, shape: pill)),
+    iconButtonTheme: IconButtonThemeData(style: IconButton.styleFrom(foregroundColor: ink)),
+    chipTheme: ChipThemeData(backgroundColor: raised, selectedColor: accent.withValues(alpha: 0.18),
+      side: BorderSide.none, shape: pill, labelStyle: const TextStyle(color: ink), showCheckmark: false),
+    sliderTheme: SliderThemeData(
+      activeTrackColor: accent,
+      inactiveTrackColor: raised,
+      thumbColor: accent,
+      overlayColor: accent.withValues(alpha: 0.14),
+      trackHeight: 7,
+      trackShape: const RoundedRectSliderTrackShape(),
+      thumbShape: const RoundSliderThumbShape(
+        enabledThumbRadius: 10,
+        elevation: 0,
+        pressedElevation: 0,
+      ),
+      overlayShape: const RoundSliderOverlayShape(overlayRadius: 18),
+      showValueIndicator: ShowValueIndicator.never,
+    ),
+    progressIndicatorTheme: const ProgressIndicatorThemeData(color: accent, linearTrackColor: raised,
+      borderRadius: BorderRadius.all(Radius.circular(99))),
+    expansionTileTheme: const ExpansionTileThemeData(shape: Border(), collapsedShape: Border(),
+      iconColor: accent, collapsedIconColor: muted),
+    listTileTheme: ListTileThemeData(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
     inputDecorationTheme: InputDecorationTheme(
       labelStyle: const TextStyle(height: 1.5, leadingDistribution: TextLeadingDistribution.even),
       floatingLabelStyle: WidgetStateTextStyle.resolveWith((states) => TextStyle(
@@ -49,36 +125,60 @@ ThemeData appTheme({bool compact = false}) {
             : states.contains(WidgetState.focused) ? accent : muted,
       )),
       floatingLabelAlignment: FloatingLabelAlignment.start,
-      filled: true, fillColor: canvas,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-      border: OutlineInputBorder(borderRadius: BorderRadius.circular(11), borderSide: const BorderSide(color: border)),
-      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(11), borderSide: const BorderSide(color: border)),
+      filled: true, fillColor: raised,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+      border: inputBorder,
+      enabledBorder: inputBorder,
+      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: accent, width: 1.4)),
     ),
   );
-  final text = base.textTheme.apply(fontFamilyFallback: _fontFallback);
+  final text = base.textTheme.apply(fontFamilyFallback: _fontFallback, bodyColor: ink, displayColor: ink);
   return base.copyWith(textTheme: text.copyWith(
     bodyLarge: text.bodyLarge?.copyWith(fontSize: compact ? 14 : 16, height: compact ? 1.35 : 1.45, letterSpacing: 0.1, fontWeight: FontWeight.w400),
     bodyMedium: text.bodyMedium?.copyWith(fontSize: compact ? 14 : 15, height: compact ? 1.35 : 1.45, letterSpacing: 0.1, fontWeight: FontWeight.w400),
-    bodySmall: text.bodySmall?.copyWith(fontSize: compact ? 12 : 13, height: 1.35, letterSpacing: 0),
-    titleMedium: text.titleMedium?.copyWith(fontSize: compact ? 15 : null, height: 1.3, letterSpacing: 0),
-    titleLarge: compact ? text.titleLarge?.copyWith(fontSize: 20) : null,
-    headlineSmall: compact ? text.headlineSmall?.copyWith(fontSize: 22) : null,
-    headlineMedium: compact ? text.headlineMedium?.copyWith(fontSize: 24) : null,
+    bodySmall: text.bodySmall?.copyWith(fontSize: compact ? 12 : 13, height: 1.35, letterSpacing: 0, color: muted),
+    titleMedium: text.titleMedium?.copyWith(fontSize: compact ? 15 : 16, height: 1.3, letterSpacing: 0, fontWeight: FontWeight.w700),
+    titleLarge: text.titleLarge?.copyWith(fontSize: compact ? 19 : 21, fontWeight: FontWeight.w800),
+    headlineSmall: text.headlineSmall?.copyWith(fontSize: compact ? 21 : null, fontWeight: FontWeight.w800),
+    headlineMedium: text.headlineMedium?.copyWith(fontSize: compact ? 24 : null, fontWeight: FontWeight.w800),
     labelLarge: text.labelLarge?.copyWith(fontSize: compact ? 13 : 14, height: 1.25, letterSpacing: 0),
   ));
 }
 
 class Surface extends StatelessWidget {
-  const Surface({super.key, required this.child, this.padding});
+  const Surface({super.key, required this.child, this.padding, this.color, this.gradient});
   final Widget child;
   final EdgeInsets? padding;
+  final Color? color;
+  final Gradient? gradient;
 
   @override
   Widget build(BuildContext context) => Container(
     width: double.infinity,
     padding: padding ?? EdgeInsets.all(MediaQuery.sizeOf(context).width < compactPhoneWidth ? 14 : 18),
-    decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(16), border: Border.all(color: border)),
+    decoration: BoxDecoration(
+      color: gradient == null ? color ?? panel : null,
+      gradient: gradient,
+      borderRadius: BorderRadius.circular(24),
+      border: Border.all(color: Colors.white.withValues(alpha: 0.035)),
+    ),
     child: Material(type: MaterialType.transparency, child: child),
+  );
+}
+
+/// A slightly lighter rounded tile used inside a [Surface].
+class Tile extends StatelessWidget {
+  const Tile({super.key, required this.child, this.padding = const EdgeInsets.all(14), this.color = raised});
+  final Widget child;
+  final EdgeInsets padding;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: padding,
+    decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(16)),
+    child: child,
   );
 }
 
@@ -89,20 +189,210 @@ void notify(BuildContext context, String message) {
 }
 
 class ContentColumn extends StatelessWidget {
-  const ContentColumn({super.key, required this.children});
+  const ContentColumn({super.key, required this.children, this.animate = false});
   final List<Widget> children;
+
+  /// Staggers the children in with a fade and a short upward slide.
+  final bool animate;
 
   @override
   Widget build(BuildContext context) => ListView(
     padding: EdgeInsets.fromLTRB(
-      MediaQuery.sizeOf(context).width < compactPhoneWidth ? 12 : 18,
-      20,
-      MediaQuery.sizeOf(context).width < compactPhoneWidth ? 12 : 18,
+      MediaQuery.sizeOf(context).width < compactPhoneWidth ? 12 : 16,
+      12,
+      MediaQuery.sizeOf(context).width < compactPhoneWidth ? 12 : 16,
       32 + MediaQuery.paddingOf(context).bottom,
     ),
     children: [
       Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 760),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children))),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          for (var index = 0; index < children.length; index++)
+            animate ? Reveal(delay: Duration(milliseconds: 40 * index.clamp(0, 10)), child: children[index]) : children[index],
+        ]))),
     ],
   );
+}
+
+/// Round, softly filled icon button used in page headers.
+class CircleButton extends StatelessWidget {
+  const CircleButton({super.key, required this.icon, required this.onPressed, this.tooltip, this.color = panel,
+    this.foreground = ink, this.size = 44}) : glyph = null;
+  const CircleButton.custom({super.key, required Widget this.glyph, required this.onPressed,
+    this.tooltip, this.color = panel, this.foreground = ink, this.size = 44}) : icon = null;
+  final IconData? icon;
+  final Widget? glyph;
+  final VoidCallback? onPressed;
+  final String? tooltip;
+  final Color color;
+  final Color foreground;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: tooltip == null ? '' : context.tr(tooltip!),
+    child: Pressable(
+      onTap: onPressed,
+      semanticLabel: tooltip == null ? null : context.tr(tooltip!),
+      child: Container(
+        width: size, height: size,
+        decoration: BoxDecoration(color: color, shape: BoxShape.circle,
+          border: Border.all(color: Colors.white.withValues(alpha: 0.04))),
+        child: glyph == null
+            ? Icon(icon, size: size * 0.45, color: onPressed == null ? muted : foreground)
+            : Center(child: glyph),
+      ),
+    ),
+  );
+}
+
+/// Full-screen page with the round back button header from the design.
+class AppPage extends StatelessWidget {
+  const AppPage({super.key, required this.title, required this.child, this.actions = const []});
+  final String title;
+  final Widget child;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: SafeArea(bottom: false, child: Column(children: [
+      PageHeader(title: title, actions: actions),
+      Expanded(child: child),
+    ])),
+  );
+}
+
+class PageHeader extends StatelessWidget {
+  const PageHeader({super.key, required this.title, this.actions = const []});
+  final String title;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+    child: Row(children: [
+      if (Navigator.of(context).canPop()) ...[
+        CircleButton(icon: Icons.arrow_back_rounded, tooltip: '返回', onPressed: () => Navigator.of(context).maybePop()),
+        const SizedBox(width: 12),
+      ] else const SizedBox(width: 4),
+      Expanded(child: AppText(title, maxLines: 1, overflow: TextOverflow.ellipsis,
+        style: Theme.of(context).textTheme.titleLarge)),
+      ...actions,
+    ]),
+  );
+}
+
+/// A section heading with an optional trailing widget.
+class SectionTitle extends StatelessWidget {
+  const SectionTitle(this.title, {super.key, this.trailing, this.icon, this.color = ink});
+  final String title;
+  final Widget? trailing;
+  final IconData? icon;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: Row(children: [
+      if (icon != null) ...[Icon(icon, size: 17, color: color), const SizedBox(width: 6)],
+      Expanded(child: AppText(title, style: Theme.of(context).textTheme.titleMedium)),
+      ?trailing,
+    ]),
+  );
+}
+
+/// Rounded animated progress bar.
+class MacroBar extends StatelessWidget {
+  const MacroBar({super.key, required this.value, required this.color, this.height = 8});
+  final double value;
+  final Color color;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+    borderRadius: BorderRadius.circular(99),
+    child: Container(
+      height: height, color: Colors.white.withValues(alpha: 0.07),
+      alignment: Alignment.centerLeft,
+      child: TweenAnimationBuilder<double>(
+        tween: Tween(begin: 0, end: value.clamp(0, 1).toDouble()),
+        duration: const Duration(milliseconds: 900),
+        curve: Curves.easeOutCubic,
+        builder: (context, factor, _) => FractionallySizedBox(
+          widthFactor: factor,
+          heightFactor: 1,
+          child: DecoratedBox(decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(99),
+            gradient: LinearGradient(colors: [color.withValues(alpha: 0.75), color]),
+          )),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Segmented control with a sliding highlight.
+class PillTabs extends StatelessWidget {
+  const PillTabs({super.key, required this.labels, required this.selected, required this.onChanged,
+    this.expand = false, this.height = 42, this.background = panel, this.indicator = raised});
+  final List<String> labels;
+  final int selected;
+  final ValueChanged<int>? onChanged;
+  final bool expand;
+  final double height;
+  final Color background;
+  final Color indicator;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = Theme.of(context).textTheme.labelLarge;
+    Widget tab(int index) => Pressable(
+      scale: 0.97,
+      onTap: onChanged == null ? null : () => onChanged!(index),
+      child: Container(
+        height: height - 8,
+        alignment: Alignment.center,
+        padding: EdgeInsets.symmetric(horizontal: expand ? 8 : 18),
+        child: AnimatedDefaultTextStyle(
+          duration: const Duration(milliseconds: 220),
+          style: (style ?? const TextStyle()).copyWith(
+            color: index == selected ? ink : muted,
+            fontWeight: index == selected ? FontWeight.w700 : FontWeight.w500,
+          ),
+          child: AppText(labels[index], maxLines: 1, overflow: TextOverflow.ellipsis),
+        ),
+      ),
+    );
+    return Container(
+      height: height,
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(color: background, borderRadius: BorderRadius.circular(height / 2)),
+      child: LayoutBuilder(builder: (context, constraints) {
+        final row = Row(mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min, children: [
+          for (var i = 0; i < labels.length; i++) expand ? Expanded(child: tab(i)) : tab(i),
+        ]);
+        if (!expand) {
+          // Equal-width tabs so the indicator can slide by fractions.
+          return IntrinsicWidth(child: Stack(children: [
+            _indicator(),
+            Row(children: [for (var i = 0; i < labels.length; i++) Expanded(child: tab(i))]),
+          ]));
+        }
+        return Stack(children: [_indicator(), row]);
+      }),
+    );
+  }
+
+  Widget _indicator() => Positioned.fill(child: AnimatedAlign(
+    duration: const Duration(milliseconds: 240),
+    curve: Curves.easeOutCubic,
+    alignment: Alignment(labels.length == 1 ? 0 : -1 + 2 * selected / (labels.length - 1), 0),
+    child: FractionallySizedBox(
+      widthFactor: 1 / labels.length,
+      child: Container(decoration: BoxDecoration(
+        color: indicator,
+        borderRadius: BorderRadius.circular(height / 2),
+        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.25), blurRadius: 8, offset: const Offset(0, 2))],
+      )),
+    ),
+  ));
 }

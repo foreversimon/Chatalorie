@@ -50,6 +50,21 @@ double number(Object? value, String label, {double min = 0, double max = 10000})
 
 String amount(num value) => value.toStringAsFixed(value.roundToDouble() == value ? 0 : 1);
 
+Map<String, double> macroEnergyPercentages(Iterable<Map<String, dynamic>> foods) {
+  const kcalPerGram = {'protein': 4, 'carbs': 4, 'fat': 9};
+  final energy = {for (final key in kcalPerGram.keys) key: 0.0};
+  for (final food in foods) {
+    for (final factor in kcalPerGram.entries) {
+      final grams = food[factor.key];
+      if (grams is! num) return const {};
+      energy[factor.key] = energy[factor.key]! + grams * factor.value;
+    }
+  }
+  final total = energy.values.fold(0.0, (sum, kcal) => sum + kcal);
+  if (total <= 0) return const {};
+  return energy.map((key, kcal) => MapEntry(key, 100 * kcal / total));
+}
+
 class Entry {
   Entry({required this.id, required this.kind, required this.day, required this.data});
 
@@ -126,6 +141,7 @@ class Entry {
 }
 
 const legacyThread = 'legacy';
+const maxConversationTitleLength = 40;
 
 class Message {
   const Message(this.id, this.role, this.text, {this.draft, this.settingsDraft, this.confirmed = false, this.thread = legacyThread});
@@ -157,9 +173,10 @@ class Message {
 }
 
 class Journal {
-  const Journal({this.entries = const [], this.messages = const [], this.legacyGoal = 2000, this.nutrition, this.intakePlans});
+  const Journal({this.entries = const [], this.messages = const [], this.conversationTitles = const {}, this.legacyGoal = 2000, this.nutrition, this.intakePlans});
   final List<Entry> entries;
   final List<Message> messages;
+  final Map<String, String> conversationTitles;
   final double legacyGoal;
   final NutritionProfile? nutrition;
   final IntakePlans? intakePlans;
@@ -182,7 +199,8 @@ class Journal {
     }
     final recent = <String, String>{};
     for (final message in messages.reversed) {
-      recent.putIfAbsent(message.thread, () => firstMessages[message.thread] ?? '离线示例');
+      recent.putIfAbsent(message.thread, () =>
+          conversationTitles[message.thread] ?? firstMessages[message.thread] ?? '离线示例');
     }
     return recent;
   }

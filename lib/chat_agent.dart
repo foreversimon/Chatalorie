@@ -27,7 +27,7 @@ Future<AgentTurn> runAgentTurn({
   required String text,
   required CancelToken token,
   required void Function(String text) onText,
-  String? imageDataUrl,
+  List<String> imageDataUrls = const [],
   String replyLanguage = 'Simplified Chinese',
 }) async {
   final history = journal.conversation(thread);
@@ -47,14 +47,15 @@ Future<AgentTurn> runAgentTurn({
   final skillInstruction = skill == null ? '' : await skill.instruction();
   final current = <String, Object?>{
     'role': 'user',
-    'content': imageDataUrl == null
+    'content': imageDataUrls.isEmpty
         ? text
         : [
-            {'type': 'text', 'text': text.isEmpty ? '请看看这张照片。' : text},
-            {
-              'type': 'image_url',
-              'image_url': {'url': imageDataUrl},
-            },
+            {'type': 'text', 'text': text.isEmpty ? (imageDataUrls.length == 1 ? '请看看这张照片。' : '请看看这些照片。') : text},
+            for (final url in imageDataUrls)
+              {
+                'type': 'image_url',
+                'image_url': {'url': url},
+              },
           ],
   };
   final cacheKey = 'context:$thread';
@@ -67,7 +68,7 @@ Future<AgentTurn> runAgentTurn({
     requestTokens:
         estimateTokens('$prompt\n$skillInstruction\n$text') +
         (config.tools ? 1100 : 0) +
-        (imageDataUrl == null ? 0 : 1200),
+        1200 * imageDataUrls.length,
     previous: previous,
     summarize: (oldSummary, transcript) async {
       try {

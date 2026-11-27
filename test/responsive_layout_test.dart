@@ -8,6 +8,7 @@ import 'package:chatalorie/main.dart';
 import 'package:chatalorie/models.dart';
 import 'package:chatalorie/nutrition.dart';
 import 'package:chatalorie/onboarding.dart';
+import 'package:chatalorie/records.dart';
 import 'package:chatalorie/settings_draft.dart';
 import 'package:chatalorie/state.dart';
 import 'package:chatalorie/store.dart';
@@ -18,6 +19,255 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:dio/dio.dart';
 
 void main() {
+  testWidgets(
+    'records calendar defaults to a week and can expand to the month',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 640);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            journalProvider.overrideWith((ref) async => const Journal()),
+          ],
+          child: MaterialApp(
+            theme: appTheme(),
+            home: const Scaffold(body: RecordsPage()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final today = DateTime.now();
+      DateTime shift(int days) =>
+          DateTime(today.year, today.month, today.day + days);
+      Finder dateCell(DateTime date) =>
+          find.byKey(ValueKey('record-date-${dayKey(date)}'));
+      final cells = find.byWidgetPredicate((widget) {
+        final key = widget.key;
+        return key is ValueKey<String> && key.value.startsWith('record-date-');
+      });
+      final toggle = find.byKey(const ValueKey('record-calendar-toggle'));
+      final card = find.byKey(const ValueKey('record-calendar-card'));
+      expect(
+        tester.widget<InkWell>(card).splashFactory,
+        NoSplash.splashFactory,
+      );
+      final calendarSurface = find.ancestor(
+        of: card,
+        matching: find.byType(Surface),
+      );
+      Color? calendarColor() => tester.widget<Surface>(calendarSurface).color;
+      expect(calendarColor(), panel);
+      expect(find.byIcon(Icons.expand_more_rounded), findsNothing);
+      expect(cells, findsNWidgets(7));
+      expect(
+        tester.getTopLeft(toggle).dx,
+        closeTo(tester.getTopLeft(find.text('周一')).dx, 0.5),
+      );
+      final monday = 1 - today.weekday;
+      expect(dateCell(shift(monday)), findsOneWidget);
+      expect(dateCell(shift(monday + 6)), findsOneWidget);
+      expect(
+        tester.getCenter(find.byTooltip('下一周')).dx,
+        closeTo(tester.getCenter(dateCell(shift(monday + 6))).dx, 0.5),
+      );
+      await tester.tapAt(tester.getTopLeft(card) + const Offset(28, 8));
+      await tester.pump();
+      final pressedColor = calendarColor();
+      expect(pressedColor, isNot(panel));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(calendarColor(), isNot(pressedColor));
+      expect(calendarColor(), isNot(panel));
+      await tester.pumpAndSettle();
+      expect(calendarColor(), panel);
+      expect(cells.evaluate().length, greaterThan(7));
+      await tester.tap(find.text('周三'));
+      await tester.pumpAndSettle();
+      expect(cells, findsNWidgets(7));
+      await tester.tap(find.byTooltip('上一周'));
+      await tester.pumpAndSettle();
+      expect(cells, findsNWidgets(7));
+      expect(dateCell(shift(monday - 7)), findsOneWidget);
+      expect(dateCell(today), findsNothing);
+
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(cells.evaluate().length, greaterThan(7));
+      expect(find.byTooltip('上个月'), findsOneWidget);
+      await tester.tap(find.byTooltip('下个月'));
+      await tester.pumpAndSettle();
+      final viewedMonth = DateTime(shift(-7).year, shift(-7).month + 1);
+      expect(dateCell(viewedMonth), findsOneWidget);
+      await tester.tap(dateCell(viewedMonth));
+      await tester.pumpAndSettle();
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(cells, findsNWidgets(7));
+      expect(dateCell(viewedMonth), findsOneWidget);
+
+      await tester.tap(find.text('今天'));
+      await tester.pumpAndSettle();
+      expect(dateCell(today), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('chat names a new session and supports swipe rename and delete', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final store = _SessionStore();
+    final api = _SessionApi(store);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          storeProvider.overrideWithValue(store),
+          apiProvider.overrideWithValue(api),
+          configProvider.overrideWith(
+            (ref) async => const AiConfig(
+              'test',
+              'https://example.com',
+              'model',
+              'key',
+              true,
+            ),
+          ),
+        ],
+        child: MaterialApp(
+          theme: appTheme(),
+          home: Scaffold(body: ChatPage(onSetup: () {})),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final frame = find.byKey(const ValueKey('chat-composer-frame'));
+    final input = find.byKey(const ValueKey('chat-composer-input'));
+    final attach = find.byTooltip('添加到对话');
+    final send = find.byTooltip('发送');
+    BorderRadiusGeometry? radius() =>
+        (tester.widget<AnimatedContainer>(frame).decoration as BoxDecoration)
+            .borderRadius;
+    expect(radius(), BorderRadius.circular(28));
+    final collapsedHeight = tester.getSize(frame).height;
+    final collapsedInputWidth = tester.getSize(input).width;
+    final collapsedFrame = tester.getRect(frame);
+    final attachRect = tester.getRect(attach);
+    expect(
+      attachRect.top - collapsedFrame.top,
+      closeTo(collapsedFrame.bottom - attachRect.bottom, 0.5),
+    );
+    expect(
+      tester.getRect(input).left,
+      greaterThan(tester.getCenter(attach).dx),
+    );
+    await tester.tap(find.byType(TextField));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 65));
+    final midHeight = tester.getSize(frame).height;
+    final midInputWidth = tester.getSize(input).width;
+    expect(midHeight, greaterThan(collapsedHeight));
+    expect(midInputWidth, greaterThan(collapsedInputWidth));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(frame).height, greaterThan(midHeight));
+    expect(tester.getSize(input).width, greaterThan(midInputWidth));
+    expect(radius(), BorderRadius.circular(14));
+    expect(
+      tester.getRect(input).bottom,
+      lessThanOrEqualTo(tester.getRect(attach).top),
+    );
+    expect(tester.getCenter(attach).dy, closeTo(tester.getCenter(send).dy, 1));
+    await tester.enterText(find.byType(TextField), '练完腿以后怎么安排晚餐？');
+    await tester.pumpAndSettle();
+    final sendButton = find.descendant(
+      of: find.byKey(const ValueKey('chat-send-button')),
+      matching: find.byType(IconButton),
+    );
+    expect(
+      tester.widget<IconButton>(sendButton).style?.backgroundColor?.resolve({}),
+      accent,
+    );
+    await tester.tap(send);
+    await tester.pump();
+    final stream = find.byKey(const ValueKey('stream'));
+    expect(stream, findsOneWidget);
+    final streamLeft = tester.getTopLeft(stream).dx;
+    expect(streamLeft, 12);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(tester.getTopLeft(stream).dx, streamLeft);
+    expect(find.text('可以安排一餐'), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(api.requestsWithTools, [false, true]);
+    expect(find.text('可以安排一餐均衡的晚餐。'), findsOneWidget);
+
+    await tester.tap(find.text('会话'));
+    await tester.pumpAndSettle();
+    expect(find.text('练完腿以后怎么安排晚餐？'), findsNothing);
+    expect(find.byIcon(Icons.chat_bubble_outline_rounded), findsNothing);
+    expect(find.byKey(const ValueKey('new-chat-outline')), findsOneWidget);
+    final title = find.text('训练后晚餐');
+    expect(tester.widget<Text>(title).maxLines, 1);
+    expect(tester.widget<Text>(title).overflow, TextOverflow.ellipsis);
+    final selectedCard = tester.widget<AnimatedContainer>(
+      find.ancestor(of: title, matching: find.byType(AnimatedContainer)),
+    );
+    final selectedDecoration = selectedCard.decoration as BoxDecoration;
+    expect(selectedDecoration.border, isNull);
+    expect(selectedDecoration.color, isNot(panel));
+    await tester.drag(find.text('训练后晚餐'), const Offset(115, 0));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('编辑标题'), findsNothing);
+    final titleLeft = tester.getTopLeft(find.text('训练后晚餐')).dx;
+    final actions = find.byKey(const ValueKey('session-actions-legacy'));
+    final swipe = await tester.startGesture(tester.getCenter(title));
+    await swipe.moveBy(const Offset(-25, 0));
+    await swipe.moveBy(const Offset(-35, 0));
+    await tester.pump();
+    expect(tester.getSize(actions).width, inExclusiveRange(24.0, 92.0));
+    await swipe.moveBy(const Offset(-55, 0));
+    await swipe.up();
+    await tester.pumpAndSettle();
+    expect(tester.getSize(actions).width, 92);
+    final editAction = tester.widget<IconButton>(
+      find.ancestor(
+        of: find.byIcon(Icons.edit_outlined),
+        matching: find.byType(IconButton),
+      ),
+    );
+    expect((editAction.icon as SizedBox).width, 32);
+    expect(tester.getSize(find.byTooltip('编辑标题')).width, 44);
+    expect(tester.getTopLeft(find.text('训练后晚餐')).dx, titleLeft);
+    expect(
+      tester.getCenter(find.byTooltip('编辑标题')).dx,
+      greaterThan(tester.getCenter(find.text('训练后晚餐')).dx),
+    );
+    await tester.tap(find.byTooltip('编辑标题'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), '练腿日饮食');
+    await tester.tap(find.text('确认保存'));
+    await tester.pumpAndSettle();
+    expect(find.text('练腿日饮食'), findsOneWidget);
+    final backup = decodeBackup(await store.exportJson());
+    expect(backup.conversations[legacyThread], '练腿日饮食');
+
+    await tester.drag(find.text('练腿日饮食'), const Offset(-115, 0));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('删除会话'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    expect(find.text('暂无对话'), findsOneWidget);
+    expect(store.messages, isEmpty);
+    expect(store.titles, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('chat settings proposals require tapping the confirmation card', (
     tester,
   ) async {
@@ -251,11 +501,15 @@ void main() {
           overrides: [
             configProvider.overrideWith((ref) async => null),
             journalProvider.overrideWith((ref) async => const Journal()),
+            packsProvider.overrideWith((ref) async => <String>{}),
             onboardingProvider.overrideWith((ref) async => true),
           ],
           child: const ChatalorieApp(),
         ),
       );
+      await tester.pumpAndSettle();
+      expect(find.text('Chatalorie'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('home-chat')));
       await tester.pumpAndSettle();
       expect(find.byType(TextField), findsOneWidget);
       final composer = _composer();
@@ -358,17 +612,31 @@ void main() {
         find.byKey(const ValueKey('chat-attachment-menu')),
       );
       expect(menu.width, greaterThanOrEqualTo(200));
-      expect(menu.contains(anchor), isTrue);
-      expect(find.text('照片'), findsOneWidget);
+      expect(menu.bottom, lessThanOrEqualTo(anchor.dy));
+      expect(find.text('相册'), findsOneWidget);
+      expect(find.text('连拍'), findsNothing);
+      expect(find.text('多选'), findsNothing);
+      expect(find.text('@记饮食'), findsNothing);
       await tester.tap(find.text('技能'));
       await tester.pumpAndSettle();
-      expect(tester.widget<EditableText>(_composer()).controller.text, '@');
-      expect(find.text('记饮食'), findsOneWidget);
-      expect(find.text('记训练'), findsOneWidget);
-      expect(find.text('记体重'), findsOneWidget);
-      await tester.tap(find.text('记饮食'));
+      expect(find.text('@记饮食'), findsOneWidget);
+      expect(find.text('@记训练'), findsOneWidget);
+      expect(find.text('@记体重'), findsOneWidget);
+      await tester.tap(find.text('返回'));
+      await tester.pumpAndSettle();
+      expect(find.text('相册'), findsOneWidget);
+      await tester.tap(find.text('技能'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('@记饮食'));
       await tester.pumpAndSettle();
       expect(tester.widget<EditableText>(_composer()).controller.text, '@记饮食 ');
+      // Typing @ also opens the inline skill picker.
+      await tester.enterText(find.byType(TextField), '@');
+      await tester.pumpAndSettle();
+      expect(find.text('记训练'), findsOneWidget);
+      await tester.tap(find.text('记训练'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<EditableText>(_composer()).controller.text, '@记训练 ');
       expect(tester.takeException(), isNull);
     },
   );
@@ -410,6 +678,281 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'home dashboard renders hero cards and navigates to records and plans',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+
+      final store = _PlanStore();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            storeProvider.overrideWithValue(store),
+            configProvider.overrideWith((ref) async => null),
+            packsProvider.overrideWith((ref) async => <String>{}),
+            onboardingProvider.overrideWith((ref) async => true),
+          ],
+          child: const ChatalorieApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('home-chat')), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-trend')), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-records')), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-plans')), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-profile')), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-packs')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('home-plans')));
+      await tester.pump(const Duration(milliseconds: 120));
+      // Mid-transition expand route is active without overflow.
+      expect(tester.takeException(), isNull);
+      await tester.pumpAndSettle();
+      expect(find.text('三大营养素比例'), findsOneWidget);
+      expect(find.text('100%'), findsOneWidget);
+      final sliders = find.byType(Slider);
+      expect(sliders, findsNWidgets(3));
+
+      // Tapping and dragging sliders keeps macro ratios summing to 100%.
+      await tester.ensureVisible(sliders.first);
+      await tester.pumpAndSettle();
+      await tester.tap(sliders.first);
+      await tester.pumpAndSettle();
+      await tester.drag(sliders.first, const Offset(60, 0));
+      await tester.pumpAndSettle();
+      await tester.drag(sliders.at(1), const Offset(-40, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('100%'), findsOneWidget);
+
+      // Popping back collapses cleanly to HomePage.
+      await tester.tap(find.byTooltip('返回'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('home-chat')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('home trend shares a zero baseline and uses each day’s target', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 844);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final today = DateTime.now();
+    final yesterday = DateTime(today.year, today.month, today.day - 1);
+    final missing = DateTime(today.year, today.month, today.day - 2);
+    double goalFor(DateTime day) => 1500 + day.weekday * 100.0;
+    Entry meal(DateTime day, int kcal) => Entry.fromJson({
+      'id': dayKey(day),
+      'kind': 'meal',
+      'day': dayKey(day),
+      'data': {
+        'meal': 'lunch',
+        'foods': [
+          {
+            'name': '米饭',
+            'portion': '1 份',
+            'kcal': kcal,
+            'protein': 101,
+            'carbs': 101,
+            'fat': 101,
+            'source': '手动输入',
+          },
+        ],
+      },
+    });
+
+    final plan = SavedIntakePlan(
+      id: 'weekly-trend',
+      name: '训练周',
+      targets: List.generate(
+        7,
+        (i) => IntakeTarget(calories: 1600 + i * 100.0),
+      ),
+    );
+    final journal = Journal(
+      entries: [meal(yesterday, 246), meal(today, 5231)],
+      intakePlans: IntakePlans.fromLegacy(null).save(plan).activate(plan.id),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          journalProvider.overrideWith((ref) async => journal),
+          packsProvider.overrideWith((ref) async => <String>{}),
+          onboardingProvider.overrideWith((ref) async => true),
+          languageProvider.overrideWith((ref) async => AppLanguage.simplified),
+        ],
+        child: const ChatalorieApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Finder bar(DateTime day) =>
+        find.byKey(ValueKey('trend-intake-${dayKey(day)}'));
+    Finder target(DateTime day) {
+      final date = dayKey(day).substring(5).replaceAll('-', '/');
+      return find.byTooltip('$date 当日目标 ${goalFor(day).round()} kcal');
+    }
+
+    final baseline = tester.getRect(find.byKey(const ValueKey('trend-plot')));
+    final lowBar = tester.getRect(bar(yesterday));
+    final highBar = tester.getRect(bar(today));
+    expect(lowBar.bottom, baseline.bottom);
+    expect(highBar.bottom, baseline.bottom);
+    expect(highBar.height / lowBar.height, closeTo(5231 / 246, 0.001));
+    expect(bar(missing), findsNothing);
+    expect(target(missing), findsOneWidget);
+    Offset marker(DateTime day) =>
+        tester.getCenter(find.byKey(ValueKey('trend-target-${dayKey(day)}')));
+    final todayTarget = marker(today);
+    final yesterdayTarget = marker(yesterday);
+    expect(todayTarget.dx, closeTo(highBar.center.dx, 0.001));
+    expect(
+      baseline.bottom - todayTarget.dy,
+      closeTo(highBar.height * goalFor(today) / 5231, 0.001),
+    );
+    expect(todayTarget.dy, isNot(yesterdayTarget.dy));
+    expect(find.text('今日目标 ${goalFor(today).round()}'), findsOneWidget);
+    expect(find.byIcon(Icons.arrow_outward_rounded), findsNothing);
+    expect(find.text('23.5%'), findsNothing);
+    expect(find.text('52.9%'), findsNothing);
+    final macroLabels = ['P 101g', 'C 101g', 'F 101g'];
+    expect(
+      macroLabels.map(
+        (label) => tester.widget<Text>(find.text(label)).style?.color,
+      ),
+      [proteinColor, carbsColor, fatColor],
+    );
+    final macroBar = find.byKey(const ValueKey('home-pcf-bar'));
+    final segments = find.descendant(
+      of: macroBar,
+      matching: find.byType(ColoredBox),
+    );
+    expect(
+      tester
+          .widgetList<ColoredBox>(segments)
+          .skip(1)
+          .map((segment) => segment.color),
+      [proteinColor, carbsColor, fatColor],
+    );
+    expect(
+      tester.getSize(segments.at(3)).width / tester.getSize(macroBar).width,
+      closeTo(9 / 17, 0.001),
+    );
+    expect(find.textContaining('超出'), findsNothing);
+    expect(find.text('当日目标'), findsNothing);
+    final mainCalories = find.descendant(
+      of: find.byKey(const ValueKey('home-chat')),
+      matching: find.text('5231'),
+    );
+    expect(tester.widget<Text>(mainCalories).style?.color, amber);
+
+    await tester.ensureVisible(find.byKey(const ValueKey('home-records')));
+    await tester.tap(find.byKey(const ValueKey('home-records')));
+    await tester.pumpAndSettle();
+    expect(find.text('23.5%'), findsNWidgets(2));
+    expect(find.text('52.9%'), findsOneWidget);
+    expect(find.text('超出 ${5231 - goalFor(today).round()}'), findsOneWidget);
+    expect(target(today), findsOneWidget);
+    final recordsPlot = tester.getRect(
+      find.byKey(const ValueKey('trend-plot')),
+    );
+    final recordsBar = tester.getRect(bar(today));
+    expect(recordsBar.bottom, recordsPlot.bottom);
+    expect(
+      recordsPlot.bottom - marker(today).dy,
+      closeTo(recordsBar.height * goalFor(today) / 5231, 0.001),
+    );
+    final macroFills = find.descendant(
+      of: find.byType(MacroBar),
+      matching: find.byType(DecoratedBox),
+    );
+    expect(macroFills, findsNWidgets(3));
+    expect(tester.getSize(macroFills.first).height, greaterThan(0));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('app recovers cleanly from an initial 0x0 Android viewport', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = Size.zero;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          configProvider.overrideWith((ref) async => null),
+          journalProvider.overrideWith((ref) async => const Journal()),
+          packsProvider.overrideWith((ref) async => <String>{}),
+          onboardingProvider.overrideWith((ref) async => true),
+        ],
+        child: const ChatalorieApp(),
+      ),
+    );
+    await tester.pump();
+    tester.view.physicalSize = const Size(411, 915);
+    await tester.pumpAndSettle();
+    expect(find.text('Chatalorie'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}
+
+class _SessionStore extends JournalStore {
+  final messages = <Message>[];
+  final titles = <String, String>{};
+
+  @override
+  Future<String?> setting(String key) async => null;
+
+  @override
+  Future<Journal> readJournal() async =>
+      Journal(messages: List.of(messages), conversationTitles: Map.of(titles));
+
+  @override
+  Future<void> addMessage(Message message) async => messages.add(message);
+
+  @override
+  Future<void> renameConversation(String thread, String title) async {
+    titles[thread] = title;
+  }
+
+  @override
+  Future<void> clearChat(String thread) async {
+    messages.removeWhere((message) => message.thread == thread);
+    titles.remove(thread);
+  }
+}
+
+class _SessionApi extends AiApi {
+  _SessionApi(this.store) : super(Dio());
+  final _SessionStore store;
+  final requestsWithTools = <bool>[];
+
+  @override
+  Future<AiReply> chat(
+    AiConfig config,
+    List<Map<String, Object?>> messages,
+    CancelToken token,
+    void Function(String) onText, {
+    bool useTools = true,
+  }) async {
+    requestsWithTools.add(useTools);
+    if (!useTools) return const AiReply('训练后晚餐', []);
+    expect(store.titles[legacyThread], '训练后晚餐');
+    onText('可以');
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    onText('可以安排一餐');
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    return const AiReply('可以安排一餐均衡的晚餐。', []);
+  }
 }
 
 class _PlanStore extends JournalStore {

@@ -165,8 +165,19 @@ class _ConfigFormState extends ConsumerState<ConfigForm> {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      AppText('模型连接', style: Theme.of(context).textTheme.titleLarge),
-      const SizedBox(height: 16),
+      Row(
+        children: [
+          const Icon(Icons.hub_rounded, size: 20, color: accent),
+          const SizedBox(width: 8),
+          Expanded(
+            child: AppText(
+              '模型连接',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+          ),
+        ],
+      ),
+      const SizedBox(height: 14),
       FloatingField(
         child: DropdownButtonFormField<String>(
           initialValue: _provider,
@@ -189,22 +200,29 @@ class _ConfigFormState extends ConsumerState<ConfigForm> {
                 },
         ),
       ),
-      if (_provider == 'custom') ...[
-        const SizedBox(height: 12),
-        FloatingField(
-          child: TextField(
-            controller: _url,
-            enabled: !_busy,
-            autocorrect: false,
-            keyboardType: TextInputType.url,
-            onChanged: (_) => _invalidateModels(),
-            decoration: const InputDecoration(
-              label: AppText('Base URL'),
-              hintText: 'https://example.com/v1',
-            ),
-          ),
-        ),
-      ],
+      AnimatedSize(
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
+        alignment: Alignment.topCenter,
+        child: _provider == 'custom'
+            ? Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: FloatingField(
+                  child: TextField(
+                    controller: _url,
+                    enabled: !_busy,
+                    autocorrect: false,
+                    keyboardType: TextInputType.url,
+                    onChanged: (_) => _invalidateModels(),
+                    decoration: const InputDecoration(
+                      label: AppText('Base URL'),
+                      hintText: 'https://example.com/v1',
+                    ),
+                  ),
+                ),
+              )
+            : const SizedBox(width: double.infinity),
+      ),
       const SizedBox(height: 12),
       FloatingField(
         child: TextField(

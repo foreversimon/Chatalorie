@@ -138,6 +138,12 @@ const _english = <String, String>{
   '今日记录': 'Today',
   '对话历史': 'Chat history',
   '新建对话': 'New chat',
+  '新对话': 'New conversation',
+  '照片记录': 'Photo log',
+  '会话标题': 'Conversation title',
+  '编辑标题': 'Edit title',
+  '删除会话': 'Delete conversation',
+  '删除会话？': 'Delete this conversation?',
   '暂无对话': 'No chats yet',
   '语言': 'Language',
   '本地备份': 'Local backup',
@@ -273,6 +279,10 @@ const _english = <String, String>{
   '今天': 'Today',
   '上个月': 'Previous month',
   '下个月': 'Next month',
+  '上一周': 'Previous week',
+  '下一周': 'Next week',
+  '展开月历': 'Expand month view',
+  '收起月历': 'Collapse month view',
   '绿色日期有记录': 'Green dates have entries',
   '近 7 日摄入': 'Intake over 7 days',
   '近 7 日训练量': 'Training volume over 7 days',
@@ -282,6 +292,7 @@ const _english = <String, String>{
   '还没有完整的宏量营养记录。': 'No complete macro entries yet.',
   '实际摄入': 'Actual',
   '当日目标': 'Daily target',
+  '今日目标': 'Today’s target',
   '还没有记录。': 'No entries yet.',
   '尚无摄入记录': 'No intake logged',
   '高碳日': 'High-carb day',
@@ -319,6 +330,65 @@ const _english = <String, String>{
   '输入英文关键词': 'Search by English keyword',
   '读取失败': 'Could not load',
   '没有结果': 'No results',
+  '早上好': 'Good morning',
+  '中午好': 'Good afternoon',
+  '下午好': 'Good afternoon',
+  '晚上好': 'Good evening',
+  '夜深了，早点休息': 'Late night, rest well',
+  '拍照或说一句，就能记下这一餐': 'Snap a photo or say a word to log',
+  '拍照记录': 'Snap food',
+  '趋势': 'Trends',
+  '7日均': '7-day avg',
+  '记录': 'Records',
+  '方案': 'Plans',
+  '资料': 'Profile',
+  '数据': 'Packs',
+  '未填写': 'Not set',
+  '返回': 'Back',
+  '聊天': 'Chat',
+  '会话': 'Sessions',
+  '相册': 'Gallery',
+  '连拍': 'Burst',
+  '继续拍摄': 'Take another',
+  '完成': 'Done',
+  '添加照片': 'Add photos',
+  '先连接一个模型，就可以开始对话。': 'Connect a model to start chatting.',
+  '记饮食、训练、体重，或直接提问…': 'Log food, workouts, weight, or ask…',
+  '今天还剩多少热量': 'Calories left today',
+  '调整摄入方案': 'Adjust intake plan',
+  '你好！发送文字、食物照片，或用 @记饮食 / @记训练 / @记体重 生成草稿。也可以直接问我「今天还剩多少热量」或「调整我的摄入方案」。':
+      'Hi! Send text or food photos, or use @diet / @workout / @weight to draft entries. You can also ask "How many calories left today?" or "Adjust my intake plan".',
+  '已发送照片': 'Photo attached',
+  '当前使用': 'Active',
+  '执行周期': 'Schedule',
+  '周一到周日分别设置': 'Per weekday (Mon–Sun)',
+  '应用到全周': 'Apply to all days',
+  '已应用到周一至周日': 'Applied to all weekdays',
+  '自动估算热量': 'Auto calories',
+  '手动填写热量': 'Manual calories',
+  '三大营养素比例': 'Macro split',
+  '换算克数预览': 'Macro gram preview',
+  '保存': 'Save',
+  '删除方案': 'Delete plan',
+  '方案已删除': 'Plan deleted',
+  '方案已保存': 'Plan saved',
+  '方案已创建并启用': 'Plan created and activated',
+  '至少保留一个摄入方案': 'Keep at least one intake plan',
+  '例如：高蛋白减脂方案': 'e.g. High-protein fat loss',
+  '近 7 日热量与目标对比': '7-day calories vs target',
+  '实际': 'Actual',
+  '近 7 日宏量营养 (g)': '7-day macros (g)',
+  '负重训练容量 (kg)': 'Training volume (kg)',
+  '最近体重变化 (kg)': 'Recent weight (kg)',
+  '还没有训练记录。': 'No workout entries yet.',
+  '代谢估算': 'Metabolic estimate',
+  '基础代谢': 'BMR',
+  '日常消耗': 'TDEE',
+  '建议摄入': 'Recommended',
+  '未安装': 'Not installed',
+  '模型连接已保存': 'Connection saved',
+  '所有饮食、训练、体重和对话记录均保存在本机，可随时导出或合并恢复。':
+      'All meals, workouts, weight logs, and chats stay on your device. Export or merge anytime.',
 };
 
 String _englishDynamic(String value) {
@@ -331,7 +401,23 @@ String _englishDynamic(String value) {
     '自动 · ': 'Auto · ',
     '食物 ': 'Food ',
     '已保存到 ': 'Saved to ',
+    '训练项数: ': 'Workouts: ',
+    '记录条数: ': 'Entries: ',
+    '饮食记录 (': 'Meals (',
+    '训练记录 (': 'Workouts (',
+    '体重记录 (': 'Weight (',
+    '完成 (': 'Done (',
   };
+  final captured = RegExp(r'^已拍 (\d+) 张$').firstMatch(value);
+  if (captured != null) return 'Captured ${captured[1]}';
+  final sentPhotos = RegExp(r'^已发送 (\d+) 张照片$').firstMatch(value);
+  if (sentPhotos != null) return '${sentPhotos[1]} photos attached';
+  final maxPhotos = RegExp(r'^最多添加 (\d+) 张照片$').firstMatch(value);
+  if (maxPhotos != null) return 'Up to ${maxPhotos[1]} photos';
+  final canTakeMore = RegExp(r'^可以继续拍下一道菜，最多 (\d+) 张$').firstMatch(value);
+  if (canTakeMore != null) {
+    return 'Keep shooting the next dish (up to ${canTakeMore[1]})';
+  }
   final month = RegExp(r'^(\d+) 年 (\d+) 月$').firstMatch(value);
   if (month != null) return '${month[2]}/${month[1]}';
   if (value.startsWith('添加') ||
@@ -360,6 +446,8 @@ String _englishDynamic(String value) {
 }
 
 const _traditional = <String, String>{
+  '会话标题': '對話標題',
+  '编辑标题': '編輯標題',
   '摄入方案': '攝取方案',
   '模型连接': '模型連線',
   '测试连接': '測試連線',
