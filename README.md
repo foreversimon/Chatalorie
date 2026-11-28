@@ -56,6 +56,13 @@ Chatalorie 的自研代码采用 Apache License 2.0。[项目许可证](LICENSE)
 
 Chatalorie 的项目名称和官方 Logo 用于识别官方版本。提及项目来源时可以使用项目名称。发布衍生版本时，请使用自己的应用名称和图标，并清楚标明与官方版本的关系。
 
+## 联系与交流
+
+如果你在使用中有任何问题、功能建议，或者想交流 AI / 健身控卡相关想法，欢迎通过以下方式联系我：
+
+- **微信**：`windsyouarethehero`（添加时可备注 `Chatalorie`）
+- **GitHub Issues**：[https://github.com/foreversimon/Chatalorie/issues](https://github.com/foreversimon/Chatalorie/issues)
+
 ## 请作者喝杯咖啡
 
 如果 Chatalorie 对你有帮助，欢迎请我喝杯咖啡。谢谢你的支持！
