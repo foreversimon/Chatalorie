@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="32%" r="76%">
+      <stop offset="0%" stop-color="#13221B"/>
+      <stop offset="55%" stop-color="#0B120F"/>
+      <stop offset="100%" stop-color="#060908"/>
+    </radialGradient>
+    <filter id="glow-green" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <feGaussianBlur stdDeviation="20" result="b"/>
+      <feColorMatrix in="b" type="matrix" values="0 0 0 0 0.118  0 0 0 0 0.827  0 0 0 0 0.541  0 0 0 0.34 0"/>
+      <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="glow-violet" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <feGaussianBlur stdDeviation="18" result="b"/>
+      <feColorMatrix in="b" type="matrix" values="0 0 0 0 0.643  0 0 0 0 0.486  0 0 0 0 0.953  0 0 0 0.30 0"/>
+      <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="glow-amber" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <feGaussianBlur stdDeviation="18" result="b"/>
+      <feColorMatrix in="b" type="matrix" values="0 0 0 0 0.961  0 0 0 0 0.773  0 0 0 0 0.259  0 0 0 0.30 0"/>
+      <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <linearGradient id="grad-green" gradientUnits="userSpaceOnUse" x1="180" y1="200" x2="540" y2="820">
+      <stop offset="0%" stop-color="#2CE89B"/>
+      <stop offset="100%" stop-color="#15BD79"/>
+    </linearGradient>
+    <linearGradient id="grad-violet" gradientUnits="userSpaceOnUse" x1="600" y1="220" x2="820" y2="520">
+      <stop offset="0%" stop-color="#B592FA"/>
+      <stop offset="100%" stop-color="#9266ED"/>
+    </linearGradient>
+    <linearGradient id="grad-amber" gradientUnits="userSpaceOnUse" x1="560" y1="540" x2="820" y2="820">
+      <stop offset="0%" stop-color="#FBD35B"/>
+      <stop offset="100%" stop-color="#EEB22B"/>
+    </linearGradient>
+        <filter id="glow-spark" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <feGaussianBlur stdDeviation="16" result="b"/>
+      <feColorMatrix in="b" type="matrix" values="0 0 0 0 0.118  0 0 0 0 0.827  0 0 0 0 0.541  0 0 0 0.42 0"/>
+      <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <linearGradient id="spark-grad" gradientUnits="userSpaceOnUse" x1="410" y1="410" x2="614" y2="614">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#CFF6E5"/>
+    </linearGradient>
+  </defs>
+
+  <g transform="translate(512 512) scale(0.64) translate(-512 -512)">
+    <g filter="url(#glow-spark)">
+    <path d="M 512 414 C 522 468, 556 502, 610 512 C 556 522, 522 556, 512 610 C 502 556, 468 522, 414 512 C 468 502, 502 468, 512 414 Z" fill="url(#spark-grad)"/>
+  </g>
+
+  <g filter="url(#glow-green)">
+    <path d="M 311.05 692.93 L 323.99 775.58 L 236.71 779.71 Q 206.32 773.08 204.52 742.03 L 230.21 671.43 Z" fill="url(#grad-green)"/>
+    <path d="M 397.30 769.62 A 282.00 282.00 0 0 1 531.67 230.69" fill="none" stroke="url(#grad-green)" stroke-width="116" stroke-linecap="round"/>
+  </g>
+  <g filter="url(#glow-violet)">
+    <path d="M 693.27 295.98 A 282.00 282.00 0 0 1 791.26 472.75" fill="none" stroke="url(#grad-violet)" stroke-width="116" stroke-linecap="round"/>
+  </g>
+  <g filter="url(#glow-amber)">
+    <path d="M 760.99 644.39 A 282.00 282.00 0 0 1 570.63 787.84" fill="none" stroke="url(#grad-amber)" stroke-width="116" stroke-linecap="round"/>
+  </g>
+  </g>
+</svg>
