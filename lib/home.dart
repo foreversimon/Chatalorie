@@ -13,6 +13,8 @@ import 'records.dart';
 import 'settings.dart';
 import 'state.dart';
 import 'style.dart';
+import 'token_usage.dart';
+import 'usage_page.dart';
 
 Future<T?> pushPage<T>(
   BuildContext context,
@@ -60,6 +62,14 @@ void openPlans(BuildContext context, {BuildContext? sourceContext}) =>
       const IntakePlansPage(),
       sourceContext: sourceContext,
       sourceColor: const Color(0xFF102C21),
+    );
+
+void openUsage(BuildContext context, {BuildContext? sourceContext}) =>
+    pushPage<void>(
+      context,
+      const AppPage(title: '用量', child: UsagePage()),
+      sourceContext: sourceContext,
+      sourceColor: const Color(0xFF122838),
     );
 
 void openProfile(BuildContext context, {BuildContext? sourceContext}) =>
@@ -112,19 +122,21 @@ class HomePage extends ConsumerWidget {
             final chat = _ChatCard(journal: journal);
             final trend = _TrendCard(journal: journal);
             final activePlan = journal.availableIntakePlans.active;
+            final todayUsage = usageOn(
+              ref.watch(usageProvider).valueOrNull ?? const [],
+              dayKey(DateTime.now()),
+            );
             final tiles = [
               _MiniCard(
-                key: const ValueKey('home-records'),
-                title: '记录',
-                value: _monthDay(DateTime.now()),
-                colors: const [Color(0xFF3B1C29), Color(0xFF221219)],
-                tint: const Color(0xFFF3A7BC),
-                icon: Icons.receipt_long_rounded,
-                onTap: (cardContext) => openRecords(
-                  context,
-                  sourceContext: cardContext,
-                  sourceColor: const Color(0xFF2E1620),
-                ),
+                key: const ValueKey('home-usage'),
+                title: '用量',
+                subtitle: context.tr('今日'),
+                value: '${compactTokens(todayUsage.total)} tokens',
+                colors: const [Color(0xFF15304A), Color(0xFF0D1C2B)],
+                tint: sky,
+                icon: Icons.data_usage_rounded,
+                onTap: (cardContext) =>
+                    openUsage(context, sourceContext: cardContext),
               ),
               _MiniCard(
                 key: const ValueKey('home-plans'),
@@ -167,6 +179,7 @@ class HomePage extends ConsumerWidget {
               onRefresh: () async {
                 ref.invalidate(journalProvider);
                 ref.invalidate(packsProvider);
+                ref.invalidate(usageProvider);
                 await ref
                     .read(journalProvider.future)
                     .catchError((_) => const Journal());
@@ -293,9 +306,6 @@ String _greeting() {
   if (hour < 18) return '下午好';
   return '晚上好';
 }
-
-String _monthDay(DateTime date) =>
-    '${date.month.toString().padLeft(2, '0')}/${date.day.toString().padLeft(2, '0')}';
 
 double? _latestWeight(Journal journal) {
   final weights =

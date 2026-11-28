@@ -15,7 +15,18 @@ final dioProvider = Provider((ref) {
   ref.onDispose(() => dio.close(force: true));
   return dio;
 });
-final apiProvider = Provider((ref) => AiApi(ref.watch(dioProvider)));
+final apiProvider = Provider((ref) => AiApi(
+  ref.watch(dioProvider),
+  onUsage: (model, usage) async {
+    try {
+      await ref.read(storeProvider).addUsage(model, usage);
+      ref.invalidate(usageProvider);
+    } catch (_) {
+      // Usage statistics must never interrupt a chat turn.
+    }
+  },
+));
+final usageProvider = FutureProvider((ref) => ref.watch(storeProvider).readUsage());
 final configProvider = FutureProvider((ref) => ref.watch(storeProvider).readConfig());
 final journalProvider = FutureProvider((ref) => ref.watch(storeProvider).readJournal());
 final packsProvider = FutureProvider((ref) => ref.watch(storeProvider).installedPacks());

@@ -412,6 +412,34 @@ const _english = <String, String>{
   '模型连接已保存': 'Connection saved',
   '所有饮食、训练、体重和对话记录均保存在本机，可随时导出或合并恢复。':
       'All meals, workouts, weight logs, and chats stay on your device. Export or merge anytime.',
+  '用量': 'Usage',
+  '今日': 'Today',
+  '7 天': '7 days',
+  '30 天': '30 days',
+  '全部': 'All',
+  '总消耗': 'Total usage',
+  '请求次数': 'Requests',
+  '次请求': 'requests',
+  '缓存命中率': 'Cache hit rate',
+  '输入 · 缓存命中': 'Input · cached',
+  '输入 · 未缓存': 'Input · uncached',
+  '输入合计': 'Total input',
+  '输入': 'Input',
+  '输出': 'Output',
+  '缓存': 'Cached',
+  '未缓存': 'Uncached',
+  '按模型': 'By model',
+  '每日用量': 'Daily usage',
+  '峰值': 'Peak',
+  '这段时间还没有用量': 'No usage in this period',
+  '发起对话后，这里会统计各模型消耗的 token。':
+      'Token usage per model appears here after you chat.',
+  '用量来自模型接口返回的统计，仅保存在本机。输入包含缓存命中和未缓存两部分；服务未返回缓存数据时，缓存命中计为 0。':
+      'Usage comes from the counts returned by the model API and stays on this device. Input is split into cached and uncached tokens; if the provider reports no cache data, cached is counted as 0.',
+  '清空用量统计': 'Clear usage stats',
+  '将删除本机保存的全部 token 用量统计，对话和记录不受影响。':
+      'All token usage stats on this device will be deleted. Chats and records are kept.',
+  '无法读取用量统计，点击重试': 'Could not load usage. Tap to retry',
 };
 
 String _englishDynamic(String value) {

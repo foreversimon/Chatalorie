@@ -45,4 +45,41 @@ void main() {
     final response = await readReply(_bytes(chunks), (_) {});
     expect(response.calls, isEmpty);
   });
+
+  test('reports usage from the final stream chunk with cached input', () async {
+    final chunks = _delta({'content': 'OK'}, reason: 'stop') +
+        _event({'choices': [], 'usage': {
+          'prompt_tokens': 1200, 'completion_tokens': 80, 'total_tokens': 1280,
+          'prompt_tokens_details': {'cached_tokens': 1024},
+        }}) +
+        'data: [DONE]\n\n';
+    final usages = <TokenUsage>[];
+    await readReply(_bytes(chunks), (_) {}, onUsage: usages.add);
+    expect(usages, hasLength(1));
+    expect(usages.single.input, 1200);
+    expect(usages.single.cached, 1024);
+    expect(usages.single.uncached, 176);
+    expect(usages.single.output, 80);
+    expect(usages.single.requests, 1);
+  });
+
+  test('reads DeepSeek cache hit and miss fields', () {
+    final usage = TokenUsage.fromApi({
+      'prompt_cache_hit_tokens': 300, 'prompt_cache_miss_tokens': 700, 'completion_tokens': 50,
+    })!;
+    expect(usage.input, 1000);
+    expect(usage.cached, 300);
+    expect(usage.uncached, 700);
+    expect(usage.total, 1050);
+    expect(TokenUsage.fromApi(null), isNull);
+    expect(TokenUsage.fromApi({'prompt_tokens': 0}), isNull);
+  });
+
+  test('formats token counts', () {
+    expect(compactTokens(950), '950');
+    expect(compactTokens(1234), '1.23K');
+    expect(compactTokens(12345), '12.3K');
+    expect(compactTokens(2000000), '2M');
+    expect(groupedTokens(1234567), '1,234,567');
+  });
 }

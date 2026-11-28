@@ -275,8 +275,23 @@ void main() {
     await tester.pumpAndSettle();
     expect(api.requestsWithTools, [false, true]);
     expect(find.text('可以安排一餐均衡的晚餐。'), findsOneWidget);
+    expect(find.text('清空对话'), findsNothing);
+    expect(
+      tester.getTopLeft(find.text('练完腿以后怎么安排晚餐？')).dy,
+      lessThan(160),
+    );
+    expect(
+      tester.getTopLeft(find.text('练完腿以后怎么安排晚餐？')).dy,
+      lessThan(tester.getTopLeft(find.text('可以安排一餐均衡的晚餐。')).dy),
+    );
 
-    await tester.tap(find.text('会话'));
+    // Swiping right on chat page does nothing (cannot overscroll right).
+    await tester.drag(find.text('可以安排一餐均衡的晚餐。'), const Offset(200, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('练完腿以后怎么安排晚餐？'), findsOneWidget);
+
+    // Swipe left directly on assistant reply text to navigate to sessions page.
+    await tester.drag(find.text('可以安排一餐均衡的晚餐。'), const Offset(-200, 0));
     await tester.pumpAndSettle();
     expect(find.text('练完腿以后怎么安排晚餐？'), findsNothing);
     expect(find.byIcon(Icons.chat_bubble_outline_rounded), findsNothing);
@@ -290,32 +305,31 @@ void main() {
     final selectedDecoration = selectedCard.decoration as BoxDecoration;
     expect(selectedDecoration.border, isNull);
     expect(selectedDecoration.color, isNot(panel));
-    await tester.drag(find.text('训练后晚餐'), const Offset(115, 0));
+
+    // Swiping right on a closed session item navigates back to chat page.
+    await tester.drag(title, const Offset(200, 0));
     await tester.pumpAndSettle();
-    expect(find.byTooltip('编辑标题'), findsNothing);
-    final titleLeft = tester.getTopLeft(find.text('训练后晚餐')).dx;
-    final actions = find.byKey(const ValueKey('session-actions-legacy'));
+    expect(find.text('练完腿以后怎么安排晚餐？'), findsOneWidget);
+
+    // Tap sessions tab to return to sessions page.
+    await tester.tap(find.text('会话'));
+    await tester.pumpAndSettle();
+    expect(title, findsOneWidget);
+
+    final titleLeft = tester.getTopLeft(title).dx;
     final swipe = await tester.startGesture(tester.getCenter(title));
     await swipe.moveBy(const Offset(-25, 0));
     await swipe.moveBy(const Offset(-35, 0));
     await tester.pump();
-    expect(tester.getSize(actions).width, inExclusiveRange(24.0, 92.0));
-    await swipe.moveBy(const Offset(-55, 0));
+    final midTitleLeft = tester.getTopLeft(title).dx;
+    expect(midTitleLeft, lessThan(titleLeft));
+    await swipe.moveBy(const Offset(-75, 0));
     await swipe.up();
     await tester.pumpAndSettle();
-    expect(tester.getSize(actions).width, 92);
-    final editAction = tester.widget<IconButton>(
-      find.ancestor(
-        of: find.byIcon(Icons.edit_outlined),
-        matching: find.byType(IconButton),
-      ),
-    );
-    expect((editAction.icon as SizedBox).width, 32);
-    expect(tester.getSize(find.byTooltip('编辑标题')).width, 44);
-    expect(tester.getTopLeft(find.text('训练后晚餐')).dx, titleLeft);
+    expect(tester.getTopLeft(title).dx, closeTo(titleLeft - 112, 1.0));
     expect(
       tester.getCenter(find.byTooltip('编辑标题')).dx,
-      greaterThan(tester.getCenter(find.text('训练后晚餐')).dx),
+      greaterThan(tester.getCenter(title).dx),
     );
     await tester.tap(find.byTooltip('编辑标题'));
     await tester.pumpAndSettle();
@@ -326,7 +340,7 @@ void main() {
     final backup = decodeBackup(await store.exportJson());
     expect(backup.conversations[legacyThread], '练腿日饮食');
 
-    await tester.drag(find.text('练腿日饮食'), const Offset(-115, 0));
+    await tester.drag(find.text('练腿日饮食'), const Offset(-130, 0));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('删除会话'));
     await tester.pumpAndSettle();
@@ -967,7 +981,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('home-chat')), findsOneWidget);
       expect(find.byKey(const ValueKey('home-trend')), findsOneWidget);
-      expect(find.byKey(const ValueKey('home-records')), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-usage')), findsOneWidget);
       expect(find.byKey(const ValueKey('home-plans')), findsOneWidget);
       expect(find.byKey(const ValueKey('home-profile')), findsOneWidget);
       expect(find.byKey(const ValueKey('home-packs')), findsOneWidget);
@@ -1118,8 +1132,8 @@ void main() {
     );
     expect(tester.widget<Text>(mainCalories).style?.color, amber);
 
-    await tester.ensureVisible(find.byKey(const ValueKey('home-records')));
-    await tester.tap(find.byKey(const ValueKey('home-records')));
+    await tester.ensureVisible(find.byKey(const ValueKey('home-trend')));
+    await tester.tap(find.byKey(const ValueKey('home-trend')));
     await tester.pumpAndSettle();
     expect(find.text('23.5%'), findsNWidgets(2));
     expect(find.text('52.9%'), findsOneWidget);
@@ -1168,6 +1182,104 @@ void main() {
     expect(find.text('Chatalorie'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('home usage tile opens usage page with cached/uncached/output breakdown and clear', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 800);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final today = DateTime.now();
+    final threeDaysAgo = DateTime(today.year, today.month, today.day - 3);
+    final fortyDaysAgo = DateTime(today.year, today.month, today.day - 40);
+    final store = _UsageStore([
+      UsageRecord(
+        dayKey(today),
+        'deepseek-chat',
+        const TokenUsage(input: 1200, cached: 800, output: 300, requests: 2),
+      ),
+      UsageRecord(
+        dayKey(threeDaysAgo),
+        'gpt-4o-mini',
+        const TokenUsage(input: 2000, cached: 500, output: 500, requests: 3),
+      ),
+      UsageRecord(
+        dayKey(fortyDaysAgo),
+        'claude-sonnet',
+        const TokenUsage(input: 4000, cached: 1000, output: 1000, requests: 1),
+      ),
+    ]);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          storeProvider.overrideWithValue(store),
+          configProvider.overrideWith((ref) async => null),
+          journalProvider.overrideWith((ref) async => const Journal()),
+          packsProvider.overrideWith((ref) async => <String>{}),
+          onboardingProvider.overrideWith((ref) async => true),
+          languageProvider.overrideWith((ref) async => AppLanguage.simplified),
+        ],
+        child: const ChatalorieApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('home-records')), findsNothing);
+    expect(find.byKey(const ValueKey('home-usage')), findsOneWidget);
+    expect(find.text('1.5K tokens'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('home-usage')));
+    await tester.pumpAndSettle();
+
+    // Default period is 7 days: 1500 + 2500 = 4,000 tokens.
+    expect(find.byKey(const ValueKey('usage-total')), findsOneWidget);
+    expect(find.text('4,000'), findsOneWidget);
+    expect(find.text('输入 · 缓存命中'), findsOneWidget);
+    expect(find.text('输入 · 未缓存'), findsOneWidget);
+    expect(find.text('输出'), findsOneWidget);
+    expect(find.text('输入合计'), findsOneWidget);
+    expect(find.byKey(const ValueKey('usage-model-deepseek-chat')), findsOneWidget);
+    expect(find.byKey(const ValueKey('usage-model-gpt-4o-mini')), findsOneWidget);
+    expect(find.byKey(const ValueKey('usage-model-claude-sonnet')), findsNothing);
+
+    // Switch to 今日 -> 1,500 tokens.
+    await tester.tap(find.text('今日'));
+    await tester.pumpAndSettle();
+    expect(find.text('1,500'), findsOneWidget);
+    expect(find.byKey(const ValueKey('usage-model-gpt-4o-mini')), findsNothing);
+
+    // Switch to 全部 -> 4,000 + 5,000 = 9,000 tokens.
+    await tester.tap(find.text('全部'));
+    await tester.pumpAndSettle();
+    expect(find.text('9,000'), findsOneWidget);
+    expect(find.byKey(const ValueKey('usage-model-claude-sonnet')), findsOneWidget);
+
+    // Clear usage stats.
+    await tester.ensureVisible(find.byKey(const ValueKey('usage-clear')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('usage-clear')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('清空'));
+    await tester.pumpAndSettle();
+
+    expect(store.records, isEmpty);
+    expect(find.text('这段时间还没有用量'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}
+
+class _UsageStore extends JournalStore {
+  _UsageStore(List<UsageRecord> initial) : records = List.of(initial);
+  final List<UsageRecord> records;
+
+  @override
+  Future<List<UsageRecord>> readUsage() async => List.of(records);
+
+  @override
+  Future<void> clearUsage() async => records.clear();
 }
 
 class _BrowsePackStore extends JournalStore {

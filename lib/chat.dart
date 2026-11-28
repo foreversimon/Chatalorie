@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
@@ -88,6 +89,8 @@ class _ChatPageState extends ConsumerState<ChatPage>
   String? _actionError;
   Timer? _voiceRestart;
   int _tab = 0;
+  int _dragStartTab = 0;
+  late final _pages = PageController(initialPage: _tab);
 
   @override
   void initState() {
@@ -133,6 +136,7 @@ class _ChatPageState extends ConsumerState<ChatPage>
     _composer.dispose();
     _composerFocus.dispose();
     _scroll.dispose();
+    _pages.dispose();
     super.dispose();
   }
 
@@ -415,7 +419,7 @@ class _ChatPageState extends ConsumerState<ChatPage>
       _photos.clear();
       _actionError = null;
     });
-    if (_scroll.hasClients) _scroll.jumpTo(0);
+    _scrollToBottom(animate: true);
     ref.read(chatProvider.notifier).send(
       value, config, thread: thread, imageDataUrls: images, interrupt: interrupt,
     );
@@ -682,40 +686,87 @@ class _ChatPageState extends ConsumerState<ChatPage>
     }
   }
 
-  Future<void> _clear() async {
-    final thread = ref.read(threadProvider);
-    final accepted = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
-      title: const AppText('清空对话？'),
-      content: const AppText('聊天消息和未确认卡片将被删除。你仍可在记录页查看已保存的日志。'),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context, false), child: const AppText('取消')),
-        FilledButton(onPressed: () => Navigator.pop(context, true), child: const AppText('清空')),
-      ],
-    ));
-    if (accepted != true || !mounted || ref.read(chatProvider).busy) return;
-    _setActionError(null);
-    try {
-      await ref.read(storeProvider).clearChat(thread);
-      if (mounted) ref.invalidate(journalProvider);
-    } catch (_) {
-      _setActionError('清空失败');
-    }
+  void _scrollToBottom({bool animate = false}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      final target = _scroll.position.maxScrollExtent;
+      if (target <= 0) return;
+      if (animate) {
+        _scroll.animateTo(
+          target,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+        );
+      } else {
+        _scroll.jumpTo(target);
+      }
+    });
   }
 
   Future<void> _sample() async {
     _setActionError(null);
     try {
       await ref.read(chatProvider.notifier).sample(ref.read(threadProvider));
-      if (_scroll.hasClients) _scroll.jumpTo(0);
+      _scrollToBottom(animate: true);
     } catch (_) {
       _setActionError('无法加载离线示例');
     }
   }
 
+  void _switchTab(int tab, {bool animate = true}) {
+    if (_tab != tab) {
+      _pauseVoiceCapture();
+      if (tab != 0) _composerFocus.unfocus();
+      setState(() => _tab = tab);
+      _scheduleVoice();
+    }
+    if (!_pages.hasClients) return;
+    final current = _pages.page ?? _tab.toDouble();
+    if ((current - tab).abs() < 0.001) return;
+    if (animate) {
+      _pages.animateToPage(
+        tab,
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOutCubic,
+      );
+    } else {
+      _pages.jumpToPage(tab);
+    }
+  }
+
+  void _onPageDragStart([DragStartDetails? details]) {
+    _dragStartTab = _tab;
+  }
+
+  void _onPageDragUpdate(double delta) {
+    if (!_pages.hasClients) return;
+    final maxOffset = _pages.position.maxScrollExtent;
+    final next = (_pages.offset - delta).clamp(
+      0.0,
+      maxOffset,
+    );
+    _pages.jumpTo(next);
+  }
+
+  void _onPageDragEnd(double velocity) {
+    if (!_pages.hasClients) return;
+    final page = _pages.page ?? _tab.toDouble();
+    final int target;
+    if (velocity < -300) {
+      target = 1;
+    } else if (velocity > 300) {
+      target = 0;
+    } else if (_dragStartTab == 0) {
+      target = page >= 0.28 ? 1 : 0;
+    } else {
+      target = page <= 0.72 ? 0 : 1;
+    }
+    _switchTab(target);
+  }
+
   void _openThread(String id) {
     ref.read(threadProvider.notifier).state = id;
-    setState(() => _tab = 0);
-    _scheduleVoice();
+    _switchTab(0);
   }
 
   @override
@@ -725,8 +776,15 @@ class _ChatPageState extends ConsumerState<ChatPage>
       _pauseVoiceCapture();
       _composer.clear();
       setState(_photos.clear);
-      if (_scroll.hasClients) _scroll.jumpTo(0);
+      _scrollToBottom();
       _scheduleVoice();
+    });
+    ref.listen(chatProvider, (previous, current) {
+      if (current.thread != ref.read(threadProvider)) return;
+      if (!_scroll.hasClients) return;
+      final distanceToBottom =
+          _scroll.position.maxScrollExtent - _scroll.position.pixels;
+      if (distanceToBottom < 120) _scrollToBottom();
     });
     final journal = ref.watch(journalProvider);
     return Column(children: [
@@ -737,30 +795,59 @@ class _ChatPageState extends ConsumerState<ChatPage>
             CircleButton(icon: Icons.arrow_back_rounded, tooltip: '返回', onPressed: () => Navigator.of(context).maybePop())
           else const SizedBox(width: 44),
           Expanded(child: Center(child: PillTabs(labels: const ['聊天', '会话'], selected: _tab,
-            onChanged: (tab) {
-              _pauseVoiceCapture();
-              setState(() => _tab = tab);
-              _scheduleVoice();
-            }))),
+            onChanged: _switchTab))),
           CircleButton.custom(
             glyph: const CustomPaint(key: ValueKey('new-chat-outline'), size: Size.square(21), painter: _NewChatPainter()),
             tooltip: '新建对话',
             onPressed: () => _openThread(newId())),
         ]),
       ),
-      Expanded(child: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 320),
-        switchInCurve: Curves.easeOutCubic,
-        switchOutCurve: Curves.easeInCubic,
-        transitionBuilder: (child, animation) => FadeTransition(opacity: animation, child: SlideTransition(
-          position: Tween(begin: Offset(child.key == const ValueKey('sessions') ? 0.06 : -0.06, 0), end: Offset.zero)
-              .animate(animation),
-          child: child,
-        )),
-        child: _tab == 1
-            ? KeyedSubtree(key: const ValueKey('sessions'), child: _Sessions(journal: journal, open: _openThread))
-            : KeyedSubtree(key: const ValueKey('chat'), child: _chat(context, journal)),
-      )),
+      Expanded(
+        child: RawGestureDetector(
+          behavior: HitTestBehavior.translucent,
+          gestures: {
+            _DirectionalHorizontalDragRecognizer:
+                GestureRecognizerFactoryWithHandlers<
+                  _DirectionalHorizontalDragRecognizer
+                >(
+                  () => _DirectionalHorizontalDragRecognizer(
+                    allowLeft: false,
+                    allowRight: _tab == 1,
+                  ),
+                  (instance) {
+                    instance
+                      ..allowLeft = false
+                      ..allowRight = _tab == 1
+                      ..onStart = _onPageDragStart
+                      ..onUpdate = (d) {
+                        _onPageDragUpdate(d.primaryDelta ?? 0);
+                      }
+                      ..onEnd = (d) {
+                        _onPageDragEnd(d.primaryVelocity ?? 0);
+                      }
+                      ..onCancel = () {
+                        _switchTab(_tab);
+                      };
+                  },
+                ),
+          },
+          child: PageView(
+            controller: _pages,
+            physics: const NeverScrollableScrollPhysics(),
+            onPageChanged: (tab) {
+              if (_tab == tab) return;
+              _pauseVoiceCapture();
+              if (tab != 0) _composerFocus.unfocus();
+              setState(() => _tab = tab);
+              _scheduleVoice();
+            },
+            children: [
+              KeyedSubtree(key: const ValueKey('chat'), child: _chat(context, journal)),
+              KeyedSubtree(key: const ValueKey('sessions'), child: _Sessions(journal: journal, open: _openThread)),
+            ],
+          ),
+        ),
+      ),
     ]);
   }
 
@@ -774,7 +861,12 @@ class _ChatPageState extends ConsumerState<ChatPage>
     final gutter = compact ? 12.0 : 16.0;
 
     return LayoutBuilder(builder: (context, viewport) => Column(children: [
-      Expanded(child: journal.when(
+      Expanded(child: _LeftSwipeListener(
+        onStart: _onPageDragStart,
+        onUpdate: _onPageDragUpdate,
+        onEnd: _onPageDragEnd,
+        onCancel: () => _switchTab(_tab),
+        child: journal.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (_, stackTrace) => Center(child: TextButton(onPressed: () => ref.invalidate(journalProvider), child: const AppText('本地记录读取失败，点击重试'),
         )),
@@ -783,6 +875,7 @@ class _ChatPageState extends ConsumerState<ChatPage>
           if (_primedThread != thread) {
             _primedThread = thread;
             _seen.addAll(messages.map((message) => message.id));
+            _scrollToBottom();
           }
           if (messages.isEmpty && !chat.busy && chat.error == null) {
             return ContentColumn(children: [
@@ -795,11 +888,11 @@ class _ChatPageState extends ConsumerState<ChatPage>
             ]);
           }
           return ListView.builder(
-            controller: _scroll, reverse: true, padding: EdgeInsets.fromLTRB(gutter, 16, gutter, 10),
-            itemCount: messages.length + 2,
+            controller: _scroll, padding: EdgeInsets.fromLTRB(gutter, 16, gutter, 10),
+            itemCount: messages.length + 1,
             itemBuilder: (context, index) {
               Widget row;
-              if (index == 0) {
+              if (index == messages.length) {
                 row = AnimatedSwitcher(
                   duration: const Duration(milliseconds: 250),
                   layoutBuilder: (current, previous) => Stack(
@@ -819,18 +912,8 @@ class _ChatPageState extends ConsumerState<ChatPage>
                               : _MessageView(key: const ValueKey('stream'), Message('stream', 'assistant', chat.text))
                           : const SizedBox.shrink(key: ValueKey('idle')),
                 );
-              } else if (index > messages.length) {
-                row = Align(alignment: Alignment.center, child: Padding(
-                  padding: const EdgeInsets.only(bottom: 14),
-                  child: TextButton.icon(
-                    onPressed: chat.busy ? null : _clear,
-                    style: TextButton.styleFrom(foregroundColor: muted),
-                    icon: const Icon(Icons.delete_sweep_outlined, size: 18),
-                    label: const AppText('清空对话'),
-                  ),
-                ));
               } else {
-                final message = messages[messages.length - index];
+                final message = messages[index];
                 final draft = message.draft;
                 row = _MessageView(message, card: message.settingsDraft != null
                   ? _SettingsCard(message, saving: _saving.contains(message.id), confirm: () => _confirmSettings(message.id))
@@ -856,7 +939,7 @@ class _ChatPageState extends ConsumerState<ChatPage>
             },
           );
         },
-      )),
+      ))),
       if (!_voiceMode)
       ValueListenableBuilder(valueListenable: _composer, builder: (context, value, _) {
         final active = _activeMention(value);
@@ -1372,7 +1455,7 @@ class _SessionsState extends ConsumerState<_Sessions> {
     final revealed = _revealed == thread;
     final enabled = !running.busy || running.thread != thread;
     final dragging = _draggingThread == thread;
-    const actionWidth = 92.0;
+    const actionWidth = 112.0;
     void setRevealed(bool value) =>
         setState(() => _revealed = value ? thread : null);
     Widget action(
@@ -1382,145 +1465,325 @@ class _SessionsState extends ConsumerState<_Sessions> {
       Color fill,
       VoidCallback onPressed,
     ) => Expanded(
-          child: IconButton(
-            tooltip: context.tr(label),
-            onPressed: enabled ? onPressed : null,
-            style: IconButton.styleFrom(
-              padding: EdgeInsets.zero,
-              foregroundColor: foreground,
-              minimumSize: const Size(44, 48),
-            ),
-            icon: SizedBox.square(
-              dimension: 32,
-              child: DecoratedBox(
-                decoration: BoxDecoration(color: fill, shape: BoxShape.circle),
-                child: Center(child: Icon(icon, size: 16)),
+          child: SizedBox.expand(
+            child: Tooltip(
+              message: context.tr(label),
+              child: Material(
+                color: fill,
+                borderRadius: BorderRadius.circular(18),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: enabled ? onPressed : null,
+                  child: Center(
+                    child: Icon(
+                      icon,
+                      size: 19,
+                      color: enabled
+                          ? foreground
+                          : foreground.withValues(alpha: 0.4),
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
         );
 
+    final card = AnimatedContainer(
+      key: ValueKey('session-card-$thread'),
+      duration: const Duration(milliseconds: 180),
+      constraints: const BoxConstraints(minHeight: 60),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      decoration: BoxDecoration(
+        color: selected
+            ? Color.alphaBlend(accent.withValues(alpha: 0.08), panel)
+            : panel,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          const SizedBox(width: 8),
+          const Icon(
+            Icons.chevron_right_rounded,
+            color: muted,
+          ),
+        ],
+      ),
+    );
+
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
-      child: GestureDetector(
+      child: RawGestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: () => revealed ? setRevealed(false) : widget.open(thread),
-        onHorizontalDragStart: (_) => setState(() {
-          _draggingThread = thread;
-          _dragWidth = revealed ? actionWidth : 0;
-          if (!revealed) _revealed = null;
-        }),
-        onHorizontalDragUpdate: (details) => setState(() {
-          _dragWidth = (_dragWidth - (details.primaryDelta ?? 0)).clamp(
-            0.0,
-            actionWidth,
-          );
-        }),
-        onHorizontalDragEnd: (details) {
-          final velocity = details.primaryVelocity ?? 0;
-          final open =
-              velocity < -250 ||
-              (velocity <= 250 && _dragWidth >= actionWidth * 0.4);
-          setState(() {
-            _draggingThread = null;
-            _revealed = open ? thread : null;
-          });
-        },
-        onHorizontalDragCancel: () => setState(() => _draggingThread = null),
-        onLongPress: () => setRevealed(!revealed),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          constraints: const BoxConstraints(minHeight: 60),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          decoration: BoxDecoration(
-            color: selected
-                ? Color.alphaBlend(accent.withValues(alpha: 0.08), panel)
-                : panel,
-            borderRadius: BorderRadius.circular(20),
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 4,
-                    vertical: 10,
-                  ),
-                  child: Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+        gestures: {
+          _DirectionalHorizontalDragRecognizer:
+              GestureRecognizerFactoryWithHandlers<
+                _DirectionalHorizontalDragRecognizer
+              >(
+                () => _DirectionalHorizontalDragRecognizer(
+                  allowLeft: true,
+                  allowRight: revealed,
                 ),
+                (instance) {
+                  instance
+                    ..allowLeft = true
+                    ..allowRight = revealed
+                    ..onStart = (_) {
+                      setState(() {
+                        _draggingThread = thread;
+                        _dragWidth = revealed ? actionWidth : 0;
+                        if (!revealed) _revealed = null;
+                      });
+                    }
+                    ..onUpdate = (details) {
+                      setState(() {
+                        final next = _dragWidth - (details.primaryDelta ?? 0);
+                        if (next <= 0) {
+                          _dragWidth = 0;
+                        } else if (next <= actionWidth) {
+                          _dragWidth = next;
+                        } else {
+                          _dragWidth =
+                              actionWidth +
+                              ((next - actionWidth) * 0.25).clamp(0.0, 18.0);
+                        }
+                      });
+                    }
+                    ..onEnd = (details) {
+                      final velocity = details.primaryVelocity ?? 0;
+                      final open =
+                          velocity < -250 ||
+                          (velocity <= 250 && _dragWidth >= actionWidth * 0.38);
+                      setState(() {
+                        _draggingThread = null;
+                        _revealed = open ? thread : null;
+                      });
+                    }
+                    ..onCancel = () {
+                      setState(() => _draggingThread = null);
+                    };
+                },
               ),
-              const SizedBox(width: 6),
-              TweenAnimationBuilder<double>(
-                tween: Tween(
-                  end: dragging
-                      ? _dragWidth
-                      : revealed
-                      ? actionWidth
-                      : 0.0,
-                ),
-                duration: dragging
-                    ? Duration.zero
-                    : const Duration(milliseconds: 180),
-                curve: Curves.easeOutCubic,
-                builder: (context, width, actions) {
-                  if (width == 0) {
-                    return const Icon(
-                      Icons.chevron_right_rounded,
-                      color: muted,
-                    );
-                  }
-                  return SizedBox(
-                    key: ValueKey('session-actions-$thread'),
-                    width: width.clamp(24.0, actionWidth),
-                    height: 48,
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: SizedBox(
-                        width: width,
-                        child: ClipRect(
-                          child: OverflowBox(
-                            minWidth: actionWidth,
-                            maxWidth: actionWidth,
-                            alignment: Alignment.centerRight,
-                            child: IgnorePointer(
-                              ignoring: dragging || !revealed,
-                              child: actions,
+        },
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => revealed ? setRevealed(false) : widget.open(thread),
+          onLongPress: () => setRevealed(!revealed),
+          child: TweenAnimationBuilder<double>(
+            tween: Tween(
+              end: dragging
+                  ? _dragWidth
+                  : revealed
+                  ? actionWidth
+                  : 0.0,
+            ),
+            duration: dragging
+                ? Duration.zero
+                : const Duration(milliseconds: 240),
+            curve: Curves.easeOutCubic,
+            builder: (context, offset, foreground) {
+              final progress = (offset / actionWidth).clamp(0.0, 1.0);
+              return ClipRRect(
+                borderRadius: BorderRadius.circular(20),
+                child: Stack(
+                  children: [
+                    Positioned(
+                      right: 0,
+                      top: 0,
+                      bottom: 0,
+                      width: actionWidth,
+                      child: Padding(
+                        padding: const EdgeInsets.only(left: 8),
+                        child: IgnorePointer(
+                          ignoring: dragging || !revealed,
+                          child: Opacity(
+                            opacity: progress <= 0.01
+                                ? 0
+                                : (progress * 1.35).clamp(0.0, 1.0),
+                            child: Transform.translate(
+                              offset: Offset((1 - progress) * 18, 0),
+                              child: Transform.scale(
+                                scale: 0.88 + 0.12 * progress,
+                                alignment: Alignment.centerRight,
+                                child: Row(
+                                  key: ValueKey('session-actions-$thread'),
+                                  children: [
+                                    action(
+                                      '编辑标题',
+                                      Icons.edit_outlined,
+                                      ink,
+                                      raised,
+                                      () => _rename(thread, title),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    action(
+                                      '删除会话',
+                                      Icons.delete_outline_rounded,
+                                      rose,
+                                      rose.withValues(alpha: 0.18),
+                                      () => _delete(thread),
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ),
                           ),
                         ),
                       ),
                     ),
-                  );
-                },
-                child: Row(
-                  children: [
-                    action(
-                      '编辑标题',
-                      Icons.edit_outlined,
-                      ink,
-                      Colors.white.withValues(alpha: 0.06),
-                      () => _rename(thread, title),
-                    ),
-                    const SizedBox(width: 4),
-                    action(
-                      '删除会话',
-                      Icons.delete_outline_rounded,
-                      rose,
-                      rose.withValues(alpha: 0.10),
-                      () => _delete(thread),
+                    Transform.translate(
+                      offset: Offset(-offset, 0),
+                      child: foreground,
                     ),
                   ],
                 ),
-              ),
-            ],
+              );
+            },
+            child: card,
           ),
         ),
       ),
     );
+  }
+}
+
+class _LeftSwipeListener extends StatefulWidget {
+  const _LeftSwipeListener({
+    required this.onStart,
+    required this.onUpdate,
+    required this.onEnd,
+    required this.onCancel,
+    required this.child,
+  });
+
+  final VoidCallback onStart;
+  final ValueChanged<double> onUpdate;
+  final ValueChanged<double> onEnd;
+  final VoidCallback onCancel;
+  final Widget child;
+
+  @override
+  State<_LeftSwipeListener> createState() => _LeftSwipeListenerState();
+}
+
+class _LeftSwipeListenerState extends State<_LeftSwipeListener> {
+  int? _pointer;
+  double _dx = 0;
+  double _dy = 0;
+  bool _tracking = false;
+  bool _ignored = false;
+  VelocityTracker? _velocity;
+
+  void _reset() {
+    _pointer = null;
+    _dx = 0;
+    _dy = 0;
+    _tracking = false;
+    _ignored = false;
+    _velocity = null;
+  }
+
+  @override
+  Widget build(BuildContext context) => Listener(
+    behavior: HitTestBehavior.translucent,
+    onPointerDown: (event) {
+      if (_pointer != null) return;
+      _pointer = event.pointer;
+      _dx = 0;
+      _dy = 0;
+      _tracking = false;
+      _ignored = false;
+      _velocity = VelocityTracker.withKind(event.kind);
+      _velocity!.addPosition(event.timeStamp, event.position);
+    },
+    onPointerMove: (event) {
+      if (event.pointer != _pointer || _ignored) return;
+      _velocity?.addPosition(event.timeStamp, event.position);
+      if (_tracking) {
+        widget.onUpdate(event.delta.dx);
+        return;
+      }
+      _dx += event.delta.dx;
+      _dy += event.delta.dy;
+      if (_dy.abs() >= kTouchSlop && _dy.abs() >= _dx.abs()) {
+        _ignored = true;
+        return;
+      }
+      if (_dx >= 8) {
+        _ignored = true;
+        return;
+      }
+      if (_dx <= -kTouchSlop && _dx.abs() > _dy.abs() * 1.2) {
+        _tracking = true;
+        widget.onStart();
+        widget.onUpdate(_dx);
+      }
+    },
+    onPointerUp: (event) {
+      if (event.pointer != _pointer) return;
+      final wasTracking = _tracking;
+      final vx = _velocity?.getVelocity().pixelsPerSecond.dx ?? 0;
+      _reset();
+      if (wasTracking) widget.onEnd(vx);
+    },
+    onPointerCancel: (event) {
+      if (event.pointer != _pointer) return;
+      final wasTracking = _tracking;
+      _reset();
+      if (wasTracking) widget.onCancel();
+    },
+    child: widget.child,
+  );
+}
+
+class _DirectionalHorizontalDragRecognizer
+    extends HorizontalDragGestureRecognizer {
+  _DirectionalHorizontalDragRecognizer({
+    this.allowLeft = true,
+    this.allowRight = true,
+  });
+
+  bool allowLeft;
+  bool allowRight;
+  double _dx = 0;
+  double _dy = 0;
+  bool _decided = false;
+
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    _dx = 0;
+    _dy = 0;
+    _decided = false;
+    super.addAllowedPointer(event);
+  }
+
+  @override
+  void handleEvent(PointerEvent event) {
+    if (!_decided && event is PointerMoveEvent) {
+      _dx += event.delta.dx;
+      _dy += event.delta.dy;
+      if (_dy.abs() > _dx.abs() && _dy.abs() >= 8) {
+        _decided = true;
+        resolve(GestureDisposition.rejected);
+        return;
+      }
+      if (_dx.abs() >= 6) {
+        if ((_dx < 0 && !allowLeft) || (_dx > 0 && !allowRight)) {
+          _decided = true;
+          resolve(GestureDisposition.rejected);
+          return;
+        }
+        _decided = true;
+      }
+    }
+    super.handleEvent(event);
   }
 }
 
@@ -1650,7 +1913,7 @@ class _MessageView extends StatelessWidget {
             bottomLeft: Radius.circular(20), bottomRight: Radius.circular(6)),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-          if (cleanText.isNotEmpty) SelectableText(cleanText, style: theme.textTheme.bodyLarge),
+          if (cleanText.isNotEmpty) SelectionArea(child: Text(cleanText, style: theme.textTheme.bodyLarge)),
           if (match != null) ...[
             if (cleanText.isNotEmpty) const SizedBox(height: 6),
             Container(
@@ -1670,10 +1933,11 @@ class _MessageView extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 18, right: 12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (message.text.isNotEmpty)
-          MarkdownBody(
-            data: message.text,
-            selectable: true,
-            styleSheet: MarkdownStyleSheet.fromTheme(theme).copyWith(
+          SelectionArea(
+            child: MarkdownBody(
+              data: message.text,
+              selectable: false,
+              styleSheet: MarkdownStyleSheet.fromTheme(theme).copyWith(
               p: theme.textTheme.bodyLarge?.copyWith(height: 1.65),
               code: theme.textTheme.bodyMedium?.copyWith(backgroundColor: raised),
               codeblockDecoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(12)),
@@ -1692,6 +1956,7 @@ class _MessageView extends StatelessWidget {
                       errorBuilder: (_, _, _) => const AppText('示范图加载失败'),
                     ),
                   ),
+            ),
           ),
         if (message.text.isNotEmpty && card != null) const SizedBox(height: 12),
         if (card != null) card!,

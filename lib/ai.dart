@@ -5,6 +5,9 @@ import 'package:dio/dio.dart';
 
 import 'models.dart';
 import 'journal_query.dart';
+import 'token_usage.dart';
+
+export 'token_usage.dart';
 
 Dio createDio() => Dio(BaseOptions(
   connectTimeout: const Duration(seconds: 15),
@@ -13,8 +16,22 @@ Dio createDio() => Dio(BaseOptions(
 ));
 
 class AiApi {
-  AiApi(this.dio);
+  AiApi(this.dio, {this.onUsage});
   final Dio dio;
+
+  /// Receives token usage reported by the provider for each completed call.
+  final void Function(String model, TokenUsage usage)? onUsage;
+
+  /// Endpoints that rejected `stream_options`, so usage is not requested again.
+  static final _noStreamUsage = <String>{};
+
+  void _reportUsage(AiConfig config, TokenUsage usage) {
+    try {
+      onUsage?.call(config.model, usage);
+    } catch (_) {
+      // Statistics are best effort.
+    }
+  }
 
   Options _options(AiConfig config, {bool stream = false}) => Options(
     headers: {'Authorization': 'Bearer ${config.key}', if (stream) 'Accept': 'text/event-stream'},
@@ -44,22 +61,35 @@ class AiApi {
     if (choices is! List || choices.isEmpty) {
       throw const FormatException('接口未返回可用的对话响应');
     }
+    if (TokenUsage.fromApi(object(data)['usage']) case final usage?) _reportUsage(config, usage);
   }
 
   Future<AiReply> chat(AiConfig config, List<Map<String, Object?>> messages, CancelToken token,
       void Function(String text) onText, {bool useTools = true}) async {
-    final response = await dio.post<ResponseBody>('${config.url}/chat/completions',
+    Future<Response<ResponseBody>> send(bool includeUsage) => dio.post<ResponseBody>('${config.url}/chat/completions',
       options: _options(config, stream: true),
       cancelToken: token,
       data: {
         'model': config.model, 'messages': messages, 'stream': true,
+        if (includeUsage) 'stream_options': {'include_usage': true},
         if (config.tools && useTools) 'tools': [...recordTools, journalQueryTool, dataPackSearchTool, ...settingsTools],
         if (config.provider == 'deepseek') 'thinking': {'type': 'disabled'},
       },
     );
+    final includeUsage = !_noStreamUsage.contains(config.url);
+    Response<ResponseBody> response;
+    try {
+      response = await send(includeUsage);
+    } on DioException catch (error) {
+      final status = error.response?.statusCode;
+      if (!includeUsage || token.isCancelled || (status != 400 && status != 422)) rethrow;
+      // Some compatible endpoints reject the optional usage flag.
+      response = await send(false);
+      _noStreamUsage.add(config.url);
+    }
     final body = response.data;
     if (body == null) throw const FormatException('模型返回了空响应');
-    return readReply(body.stream, onText);
+    return readReply(body.stream, onText, onUsage: (usage) => _reportUsage(config, usage));
   }
 }
 
@@ -94,7 +124,19 @@ class _FunctionCall {
   final arguments = StringBuffer();
 }
 
-Future<AiReply> readReply(Stream<List<int>> bytes, void Function(String) onText) async {
+Future<AiReply> readReply(Stream<List<int>> bytes, void Function(String) onText,
+    {void Function(TokenUsage usage)? onUsage}) async {
+  TokenUsage? usage;
+  try {
+    return await _readReply(bytes, onText, (value) => usage = value);
+  } finally {
+    // Report what the provider billed even if the reply itself is unusable.
+    if (usage != null) onUsage?.call(usage!);
+  }
+}
+
+Future<AiReply> _readReply(Stream<List<int>> bytes, void Function(String) onText,
+    void Function(TokenUsage) onUsage) async {
   final lines = utf8.decoder.bind(bytes).transform(const LineSplitter());
   final fragments = <String>[];
   final calls = <int, _FunctionCall>{};
@@ -112,6 +154,9 @@ Future<AiReply> readReply(Stream<List<int>> bytes, void Function(String) onText)
     }
     final event = object(jsonDecode(raw));
     if (event['error'] != null) throw const FormatException('模型在生成过程中返回错误');
+    // Usage usually arrives in a final chunk with empty choices; some
+    // providers repeat a cumulative total on every chunk, so keep the latest.
+    if (TokenUsage.fromApi(event['usage']) case final value?) onUsage(value);
     final choices = event['choices'];
     if (choices is! List || choices.isEmpty) return;
     final choice = object(choices.first);

@@ -8,6 +8,7 @@ import 'package:sqflite/sqflite.dart';
 import 'models.dart';
 import 'nutrition.dart';
 import 'packs.dart';
+import 'token_usage.dart';
 
 class JournalStore {
   final _secrets = const FlutterSecureStorage();
@@ -15,14 +16,59 @@ class JournalStore {
 
   Future<Database> _open() async {
     final dir = await getApplicationSupportDirectory();
-    return openDatabase(path.join(dir.path, 'chatalorie.sqlite'), version: 1, onCreate: (db, _) async {
+    return openDatabase(path.join(dir.path, 'chatalorie.sqlite'), version: 2, onCreate: (db, _) async {
       await db.execute('CREATE TABLE entries (id TEXT PRIMARY KEY, day TEXT NOT NULL, json TEXT NOT NULL)');
       await db.execute('CREATE INDEX entries_day ON entries (day)');
       await db.execute('CREATE TABLE messages (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE, json TEXT NOT NULL)');
       await db.execute('CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
       await db.execute('CREATE TABLE pack_items (pack TEXT NOT NULL, name TEXT NOT NULL, json TEXT NOT NULL)');
       await db.execute('CREATE INDEX pack_names ON pack_items (pack, name COLLATE NOCASE)');
+      await _createUsageTable(db);
+    }, onUpgrade: (db, oldVersion, _) async {
+      if (oldVersion < 2) await _createUsageTable(db);
     });
+  }
+
+  static Future<void> _createUsageTable(DatabaseExecutor db) => db.execute(
+    'CREATE TABLE IF NOT EXISTS token_usage (day TEXT NOT NULL, model TEXT NOT NULL, '
+    'requests INTEGER NOT NULL DEFAULT 0, input INTEGER NOT NULL DEFAULT 0, '
+    'cached INTEGER NOT NULL DEFAULT 0, output INTEGER NOT NULL DEFAULT 0, '
+    'PRIMARY KEY (day, model))',
+  );
+
+  /// Adds one response's token usage to the local daily per-model totals.
+  Future<void> addUsage(String model, TokenUsage usage, {DateTime? at}) async {
+    final day = dayKey(at ?? DateTime.now());
+    final name = model.trim().isEmpty ? 'unknown' : model.trim();
+    await (await database).transaction((tx) async {
+      final updated = await tx.rawUpdate(
+        'UPDATE token_usage SET requests = requests + ?, input = input + ?, '
+        'cached = cached + ?, output = output + ? WHERE day = ? AND model = ?',
+        [usage.requests, usage.input, usage.cached, usage.output, day, name],
+      );
+      if (updated == 0) {
+        await tx.insert('token_usage', {
+          'day': day, 'model': name, 'requests': usage.requests,
+          'input': usage.input, 'cached': usage.cached, 'output': usage.output,
+        });
+      }
+    });
+  }
+
+  Future<List<UsageRecord>> readUsage() async {
+    final rows = await (await database).query('token_usage', orderBy: 'day DESC, model');
+    int read(Object? value) => value is int ? value : 0;
+    return [
+      for (final row in rows)
+        UsageRecord(row['day'] as String, row['model'] as String, TokenUsage(
+          requests: read(row['requests']), input: read(row['input']),
+          cached: read(row['cached']), output: read(row['output']),
+        )),
+    ];
+  }
+
+  Future<void> clearUsage() async {
+    await (await database).delete('token_usage');
   }
 
   Future<String?> setting(String key) async {
