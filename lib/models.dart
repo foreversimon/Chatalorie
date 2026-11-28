@@ -217,11 +217,7 @@ class Preset {
 }
 
 const presets = [
-  Preset('openai', 'OpenAI', 'https://api.openai.com/v1'),
   Preset('deepseek', 'DeepSeek', 'https://api.deepseek.com'),
-  Preset('gemini', 'Google Gemini', 'https://generativelanguage.googleapis.com/v1beta/openai'),
-  Preset('qwen', '通义千问 · 中国内地', 'https://dashscope.aliyuncs.com/compatible-mode/v1'),
-  Preset('qwenIntl', '通义千问 · 国际', 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1'),
   Preset('custom', '自定义 · OpenAI 兼容', ''),
 ];
 

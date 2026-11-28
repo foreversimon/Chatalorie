@@ -186,8 +186,6 @@ const _english = <String, String>{
   '显示 Key': 'Show key',
   '隐藏 Key': 'Hide key',
   '自定义 · OpenAI 兼容': 'Custom · OpenAI-compatible',
-  '通义千问 · 中国内地': 'Qwen · Mainland China',
-  '通义千问 · 国际': 'Qwen · International',
   '没有可选模型，请输入模型 ID': 'No models listed. Enter a model ID.',
   '重新加载': 'Reload',
   '身体资料已保存': 'Body profile saved',

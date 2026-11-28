@@ -17,10 +17,15 @@ class ConfigForm extends ConsumerStatefulWidget {
 }
 
 class _ConfigFormState extends ConsumerState<ConfigForm> {
-  late String _provider = widget.existing?.provider ?? 'deepseek';
+  static String _resolveProvider(String? provider) =>
+      presets.any((preset) => preset.id == provider)
+          ? provider!
+          : (provider == null ? 'deepseek' : 'custom');
+
+  late String _provider = _resolveProvider(widget.existing?.provider);
   late final _key = TextEditingController(text: widget.existing?.key ?? '');
   late final _url = TextEditingController(
-    text: widget.existing?.provider == 'custom' ? widget.existing!.url : '',
+    text: _provider == 'custom' ? widget.existing?.url ?? '' : '',
   );
   late final _model = TextEditingController(text: widget.existing?.model ?? '');
   List<String> _models = [];
@@ -40,7 +45,7 @@ class _ConfigFormState extends ConsumerState<ConfigForm> {
     super.didUpdateWidget(oldWidget);
     final existing = widget.existing;
     if (!_startedEditing && oldWidget.existing == null && existing != null) {
-      _provider = existing.provider;
+      _provider = _resolveProvider(existing.provider);
       _key.text = existing.key;
       _url.text = _provider == 'custom' ? existing.url : '';
       _model.text = existing.model;

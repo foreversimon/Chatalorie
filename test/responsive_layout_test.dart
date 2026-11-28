@@ -945,6 +945,10 @@ void main() {
       expect(find.byType(SwitchListTile), findsNothing);
       await tester.tap(find.text('DeepSeek'));
       await tester.pumpAndSettle();
+      expect(find.text('OpenAI'), findsNothing);
+      expect(find.text('Google Gemini'), findsNothing);
+      expect(find.text('通义千问 · 中国内地'), findsNothing);
+      expect(find.text('通义千问 · 国际'), findsNothing);
       await tester.tap(find.text('自定义 · OpenAI 兼容'));
       await tester.pumpAndSettle();
       expect(find.text('Base URL'), findsOneWidget);
@@ -954,6 +958,37 @@ void main() {
         ),
         findsNWidgets(3),
       );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'removed legacy provider falls back to custom endpoint with saved URL',
+    (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: ConfigForm(
+                  existing: const AiConfig(
+                    'openai',
+                    'https://api.openai.com/v1',
+                    'gpt-4.1',
+                    'key',
+                    true,
+                  ),
+                  onConnect: () {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('自定义 · OpenAI 兼容'), findsOneWidget);
+      expect(find.text('Base URL'), findsOneWidget);
+      expect(find.text('https://api.openai.com/v1'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
