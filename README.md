@@ -55,3 +55,14 @@ Chatalorie 的自研代码采用 Apache License 2.0。[项目许可证](LICENSE)
 第三方字体、依赖、数据和语音模型适用各自的上游条款。在应用的 **设置 → 开源许可** 中也可以查看随安装包提供的许可与声明。[第三方声明](NOTICE)
 
 Chatalorie 的项目名称和官方 Logo 用于识别官方版本。提及项目来源时可以使用项目名称。发布衍生版本时，请使用自己的应用名称和图标，并清楚标明与官方版本的关系。
+
+## 请作者喝杯咖啡
+
+如果 Chatalorie 对你有帮助，欢迎请我喝杯咖啡。谢谢你的支持！
+
+可以用支付宝或微信扫码，点击图片可查看原图。
+
+<p>
+  <a href="docs/images/support-alipay.jpg"><img src="docs/images/support-alipay.jpg" alt="支付宝收款码" width="250"></a>
+  <a href="docs/images/support-wechat-pay.png"><img src="docs/images/support-wechat-pay.png" alt="微信支付收款码" width="250"></a>
+</p>
