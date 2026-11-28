@@ -2,12 +2,18 @@
 
 Chatalorie 是一款以对话为入口的健身日志。你可以记录饮食、训练和体重，查看每日摄入与趋势，也可以手动补录。数据保存在设备本地，AI 模型由你自行配置。
 
-## v0.1.0 源码预览
+## 功能
 
 - 用文字或照片生成记录草稿，确认后才写入日志。支持用 `@` 选择记饮食、记训练或记体重。
 - 在对话中查询指定日期或区间的日志，也可以提出身体资料和摄入方案修改。修改需要在应用内确认。
 - 摄入方案支持为每天使用同一目标，或按星期设置不同目标。每天的营养素克数根据热量和比例计算。
 - 支持简体中文、繁體中文和 English。设置页可导入和导出 JSON 备份。
+
+## 下载 Android
+
+前往 [GitHub Releases](https://github.com/foreversimon/Chatalorie/releases) 下载 Android ARM64 APK。首次从浏览器安装时，按系统提示允许该来源安装应用。
+
+如果手机装过早期测试包，而且系统提示签名冲突，请先在 App 的 **设置 → 本地备份** 导出 JSON，再卸载测试包、安装正式版并导入备份。模型连接的 API Key 需要重新填写。
 
 ## 从源码运行
 
@@ -23,6 +29,8 @@ flutter run
 ```
 
 初始化脚本会生成缺少的 Android 或 iOS 平台目录，并配置所需的平台权限。iOS 真机运行时需要在 Xcode 里配置签名。
+
+Android 发布包使用本机的 `android/key.properties`，设置 `storeFile`、`storePassword`、`keyAlias` 和 `keyPassword`。密钥文件和此配置应保存在本地。配置完成后，可用 `flutter build apk --release --target-platform android-arm64` 构建发布包。
 
 ## 模型连接
 
@@ -46,3 +54,11 @@ Android 和 iOS 可以在 **设置 → 离线语音** 提前下载约 241 MB 的
 ## 摄入目标
 
 身体资料用于估算自动热量目标。计算以 [Mifflin–St Jeor](https://pubmed.ncbi.nlm.nih.gov/2305711/) 静息代谢公式为基础，结合活动等级和目标调整。估算值可在摄入方案中改成手动热量。保存多个方案后，可切换当前启用的方案。
+
+## 开源许可与品牌
+
+Chatalorie 的自研代码采用 [Apache License 2.0](LICENSE)。第三方字体、依赖、数据和语音模型适用各自的上游条款，具体来源见 [NOTICE](NOTICE)。
+
+Chatalorie 的项目名称和官方 Logo 用于识别官方版本。提及项目来源时可以使用项目名称。发布衍生版本时，请使用自己的应用名称和图标，并清楚标明与官方版本的关系。
+
+在 App 的 **设置 → 开源许可** 中可以查看随安装包提供的许可与声明。

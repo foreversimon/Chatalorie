@@ -170,6 +170,7 @@ const _english = <String, String>{
   '暂无对话': 'No chats yet',
   '语言': 'Language',
   '本地备份': 'Local backup',
+  '开源许可': 'Open-source licenses',
   '导出 JSON': 'Export JSON',
   '导入 JSON': 'Import JSON',
   '导入备份': 'Import backup',
@@ -496,6 +497,7 @@ String _englishDynamic(String value) {
 
 const _traditional = <String, String>{
   '离线语音': '離線語音',
+  '开源许可': '開源授權',
   '离线模型已安装': '離線模型已安裝',
   '下载约 241 MB。安装后，系统语音不可用时将自动使用手机转写。':
       '下載約 241 MB。安裝後，系統語音無法使用時將自動使用手機轉寫。',

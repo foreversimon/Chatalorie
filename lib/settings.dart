@@ -146,6 +146,17 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             ],
           ),
         ),
+        const SizedBox(height: 14),
+        Surface(
+          padding: EdgeInsets.zero,
+          child: ListTile(
+            leading: const Icon(Icons.description_outlined, color: accent),
+            title: const AppText('开源许可'),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () =>
+                showLicensePage(context: context, applicationName: 'Chatalorie'),
+          ),
+        ),
       ],
     );
   }

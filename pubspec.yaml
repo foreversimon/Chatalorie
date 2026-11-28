@@ -1,7 +1,7 @@
 name: chatalorie
 description: A local-first, chat-based nutrition and training journal.
 publish_to: none
-version: 0.2.0+2
+version: 0.2.1+3
 environment:
   sdk: ^3.12.0
   flutter: '>=3.50.0'
@@ -35,6 +35,7 @@ flutter:
       fonts:
         - asset: assets/fonts/SourceHanSansSC-VF.ttf
   assets:
+    - NOTICE
     - assets/fonts/LICENSE.txt
     - assets/skills/diet/SKILL.md
     - assets/skills/workout/SKILL.md

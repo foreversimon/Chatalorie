@@ -1,0 +1,35 @@
+Chatalorie
+Copyright 2026 foreversimon
+
+Chatalorie's original source code is licensed under the Apache License,
+Version 2.0. See the accompanying LICENSE file.
+
+Third-party materials
+
+Source Han Sans SC is bundled with the app under the SIL Open Font
+License 1.1. Adobe's copyright and the full license are included in
+assets/fonts/LICENSE.txt.
+https://github.com/adobe-fonts/source-han-sans
+
+sherpa-onnx supplies the on-device speech runtime under Apache License 2.0.
+Flutter includes package license texts in the app's license bundle.
+https://github.com/k2-fsa/sherpa-onnx
+
+Optional downloads
+
+USDA FoodData Central provides the Foundation Foods data under CC0 1.0.
+https://fdc.nal.usda.gov/
+
+Free Exercise DB provides the exercise data and links to exercise images.
+The upstream repository uses the Unlicense.
+https://github.com/yuhonas/free-exercise-db
+
+Silero VAD is an upstream MIT-licensed project. The app downloads the
+Silero ONNX artifact from the sherpa-onnx publisher's VAD model repository.
+https://github.com/snakers4/silero-vad/blob/master/LICENSE
+https://huggingface.co/csukuangfj/vad
+
+SenseVoiceSmall INT8 is downloaded from the sherpa-onnx publisher's model
+repository. See its model card and the linked FunASR model terms.
+https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17
+https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE

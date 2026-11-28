@@ -1,4 +1,6 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -13,6 +15,16 @@ final _compactTheme = appTheme(compact: true);
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  LicenseRegistry.addLicense(() async* {
+    yield LicenseEntryWithLineBreaks(
+      const ['chatalorie'],
+      await rootBundle.loadString('NOTICE'),
+    );
+    yield LicenseEntryWithLineBreaks(
+      const ['Source Han Sans SC'],
+      await rootBundle.loadString('assets/fonts/LICENSE.txt'),
+    );
+  });
   runApp(const ProviderScope(child: ChatalorieApp()));
 }
 
