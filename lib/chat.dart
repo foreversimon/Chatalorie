@@ -35,7 +35,7 @@ class ChatScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) => Scaffold(
-    body: SafeArea(bottom: false, child: ChatPage(
+    body: ChatPage(
       startCamera: startCamera,
       onSetup: () {
         if (ref.read(onboardingProvider).valueOrNull == true) {
@@ -44,7 +44,7 @@ class ChatScreen extends ConsumerWidget {
           openOnboarding(context);
         }
       },
-    )),
+    ),
   );
 }
 
@@ -787,71 +787,110 @@ class _ChatPageState extends ConsumerState<ChatPage>
       if (distanceToBottom < 120) _scrollToBottom();
     });
     final journal = ref.watch(journalProvider);
-    return Column(children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
-        child: Row(children: [
-          if (Navigator.of(context).canPop())
-            CircleButton(icon: Icons.arrow_back_rounded, tooltip: '返回', onPressed: () => Navigator.of(context).maybePop())
-          else const SizedBox(width: 44),
-          Expanded(child: Center(child: PillTabs(labels: const ['聊天', '会话'], selected: _tab,
-            onChanged: _switchTab))),
-          CircleButton.custom(
-            glyph: const CustomPaint(key: ValueKey('new-chat-outline'), size: Size.square(21), painter: _NewChatPainter()),
-            tooltip: '新建对话',
-            onPressed: () => _openThread(newId())),
-        ]),
-      ),
-      Expanded(
-        child: RawGestureDetector(
-          behavior: HitTestBehavior.translucent,
-          gestures: {
-            _DirectionalHorizontalDragRecognizer:
-                GestureRecognizerFactoryWithHandlers<
-                  _DirectionalHorizontalDragRecognizer
-                >(
-                  () => _DirectionalHorizontalDragRecognizer(
-                    allowLeft: false,
-                    allowRight: _tab == 1,
+    final media = MediaQuery.of(context);
+    final headerTopInset = media.padding.top + floatingHeaderHeight;
+    return Stack(children: [
+      Positioned.fill(
+        child: MediaQuery(
+          data: media.copyWith(
+            padding: media.padding.copyWith(top: headerTopInset),
+          ),
+          child: RawGestureDetector(
+            behavior: HitTestBehavior.translucent,
+            gestures: {
+              _DirectionalHorizontalDragRecognizer:
+                  GestureRecognizerFactoryWithHandlers<
+                    _DirectionalHorizontalDragRecognizer
+                  >(
+                    () => _DirectionalHorizontalDragRecognizer(
+                      allowLeft: false,
+                      allowRight: _tab == 1,
+                    ),
+                    (instance) {
+                      instance
+                        ..allowLeft = false
+                        ..allowRight = _tab == 1
+                        ..onStart = _onPageDragStart
+                        ..onUpdate = (d) {
+                          _onPageDragUpdate(d.primaryDelta ?? 0);
+                        }
+                        ..onEnd = (d) {
+                          _onPageDragEnd(d.primaryVelocity ?? 0);
+                        }
+                        ..onCancel = () {
+                          _switchTab(_tab);
+                        };
+                    },
                   ),
-                  (instance) {
-                    instance
-                      ..allowLeft = false
-                      ..allowRight = _tab == 1
-                      ..onStart = _onPageDragStart
-                      ..onUpdate = (d) {
-                        _onPageDragUpdate(d.primaryDelta ?? 0);
-                      }
-                      ..onEnd = (d) {
-                        _onPageDragEnd(d.primaryVelocity ?? 0);
-                      }
-                      ..onCancel = () {
-                        _switchTab(_tab);
-                      };
-                  },
-                ),
-          },
-          child: PageView(
-            controller: _pages,
-            physics: const NeverScrollableScrollPhysics(),
-            onPageChanged: (tab) {
-              if (_tab == tab) return;
-              _pauseVoiceCapture();
-              if (tab != 0) _composerFocus.unfocus();
-              setState(() => _tab = tab);
-              _scheduleVoice();
             },
-            children: [
-              KeyedSubtree(key: const ValueKey('chat'), child: _chat(context, journal)),
-              KeyedSubtree(key: const ValueKey('sessions'), child: _Sessions(journal: journal, open: _openThread)),
-            ],
+            child: PageView(
+              controller: _pages,
+              physics: const NeverScrollableScrollPhysics(),
+              onPageChanged: (tab) {
+                if (_tab == tab) return;
+                _pauseVoiceCapture();
+                if (tab != 0) _composerFocus.unfocus();
+                setState(() => _tab = tab);
+                _scheduleVoice();
+              },
+              children: [
+                KeyedSubtree(key: const ValueKey('chat'), child: _chat(context, journal, headerTopInset)),
+                KeyedSubtree(key: const ValueKey('sessions'), child: _Sessions(journal: journal, open: _openThread)),
+              ],
+            ),
+          ),
+        ),
+      ),
+      Positioned(
+        top: 0,
+        left: 0,
+        right: 0,
+        child: FloatingHeaderBackdrop(
+          child: SafeArea(
+            bottom: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+              child: Row(children: [
+                if (Navigator.of(context).canPop())
+                  CircleButton(
+                    icon: Icons.arrow_back_rounded,
+                    tooltip: '返回',
+                    size: 40,
+                    color: panel.withValues(alpha: 0.8),
+                    onPressed: () => Navigator.of(context).maybePop(),
+                  )
+                else
+                  const SizedBox(width: 40),
+                Expanded(
+                  child: Center(
+                    child: PillTabs(
+                      labels: const ['聊天', '会话'],
+                      selected: _tab,
+                      background: panel.withValues(alpha: 0.8),
+                      onChanged: _switchTab,
+                    ),
+                  ),
+                ),
+                CircleButton.custom(
+                  glyph: const CustomPaint(
+                    key: ValueKey('new-chat-outline'),
+                    size: Size.square(20),
+                    painter: _NewChatPainter(),
+                  ),
+                  tooltip: '新建对话',
+                  size: 40,
+                  color: panel.withValues(alpha: 0.8),
+                  onPressed: () => _openThread(newId()),
+                ),
+              ]),
+            ),
           ),
         ),
       ),
     ]);
   }
 
-  Widget _chat(BuildContext context, AsyncValue<Journal> journal) {
+  Widget _chat(BuildContext context, AsyncValue<Journal> journal, double headerTopInset) {
     final configState = ref.watch(configProvider);
     final config = configState.valueOrNull;
     final thread = ref.watch(threadProvider);
@@ -888,7 +927,7 @@ class _ChatPageState extends ConsumerState<ChatPage>
             ]);
           }
           return ListView.builder(
-            controller: _scroll, padding: EdgeInsets.fromLTRB(gutter, 16, gutter, 10),
+            controller: _scroll, padding: EdgeInsets.fromLTRB(gutter, headerTopInset + 12, gutter, 10),
             itemCount: messages.length + 1,
             itemBuilder: (context, index) {
               Widget row;

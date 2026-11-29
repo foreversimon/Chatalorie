@@ -33,7 +33,7 @@ class CalorieTrendChart extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final plotHeight = compact ? 78.0 : 152.0;
+    final plotHeight = compact ? 76.0 : 152.0;
     final peak =
         days.fold(1.0, (max, day) {
           return math.max(max, math.max(day.goal, day.intake ?? 0));
@@ -47,8 +47,8 @@ class CalorieTrendChart extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final barWidth = math.min(
-          constraints.maxWidth / days.length * 0.56,
-          26.0,
+          constraints.maxWidth / days.length * 0.42,
+          compact ? 18.0 : 22.0,
         );
         Widget labels(Widget Function(CalorieTrendDay, bool) buildLabel) => Row(
           children: [
@@ -61,76 +61,97 @@ class CalorieTrendChart extends StatelessWidget {
 
         return Column(
           children: [
-            labels(
-              (day, today) => Text(
+            labels((day, today) {
+              final hasIntake = day.intake != null;
+              final overGoal = hasIntake && day.intake! > day.goal;
+              return Text(
                 day.intake?.round().toString() ?? '—',
                 textAlign: TextAlign.center,
                 maxLines: 1,
                 overflow: TextOverflow.clip,
                 style: today
-                    ? label?.copyWith(color: amber, fontWeight: FontWeight.w700)
-                    : label,
-              ),
-            ),
-            const SizedBox(height: 6),
+                    ? label?.copyWith(
+                        color: overGoal ? amber : accent,
+                        fontWeight: FontWeight.w700,
+                      )
+                    : hasIntake
+                    ? label?.copyWith(color: ink.withValues(alpha: 0.72))
+                    : label?.copyWith(color: muted.withValues(alpha: 0.4)),
+              );
+            }),
+            const SizedBox(height: 8),
             SizedBox(
               key: const ValueKey('trend-plot'),
               height: plotHeight,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+              child: Stack(
                 children: [
-                  for (final day in days)
-                    Expanded(
-                      child: Tooltip(
-                        message:
-                            '${dateLabel(day)} ${context.tr('当日目标')} ${day.goal.round()} kcal',
-                        child: Stack(
-                          alignment: Alignment.bottomCenter,
-                          children: [
-                            if (day.intake case final intake? when intake > 0)
-                              Positioned(
-                                bottom: 0,
-                                child: DecoratedBox(
-                                  key: ValueKey('trend-intake-${day.date}'),
-                                  decoration: BoxDecoration(
-                                    borderRadius: BorderRadius.circular(7),
-                                    gradient: LinearGradient(
-                                      begin: Alignment.topCenter,
-                                      end: Alignment.bottomCenter,
-                                      colors:
-                                          (compact
-                                              ? day == days.last
-                                              : intake > day.goal)
-                                          ? const [
-                                              Color(0xFFFFDE59),
-                                              Color(0xFFF5A623),
-                                            ]
-                                          : compact
-                                          ? const [
-                                              Color(0xFFB189F5),
-                                              Color(0xFF7B4FD0),
-                                            ]
-                                          : const [accent, Color(0xFF12A56A)],
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: Container(
+                      height: 1,
+                      color: Colors.white.withValues(alpha: 0.06),
+                    ),
+                  ),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final day in days)
+                        Expanded(
+                          child: Tooltip(
+                            message:
+                                '${dateLabel(day)} ${context.tr('当日目标')} ${day.goal.round()} kcal',
+                            child: Stack(
+                              alignment: Alignment.bottomCenter,
+                              children: [
+                                if (day.intake case final intake?
+                                    when intake > 0)
+                                  Positioned(
+                                    bottom: 0,
+                                    child: DecoratedBox(
+                                      key: ValueKey('trend-intake-${day.date}'),
+                                      decoration: BoxDecoration(
+                                        borderRadius:
+                                            const BorderRadius.vertical(
+                                              top: Radius.circular(5),
+                                              bottom: Radius.circular(2),
+                                            ),
+                                        color: compact
+                                            ? (day == days.last
+                                                  ? (intake > day.goal
+                                                        ? amber
+                                                        : accent)
+                                                  : Colors.white.withValues(
+                                                      alpha: 0.22,
+                                                    ))
+                                            : (intake > day.goal
+                                                  ? amber
+                                                  : accent),
+                                      ),
+                                      child: SizedBox(
+                                        width: barWidth,
+                                        height: heightFor(intake),
+                                      ),
                                     ),
                                   ),
-                                  child: SizedBox(
-                                    width: barWidth,
-                                    height: heightFor(intake),
+                                Positioned(
+                                  bottom: math.max(
+                                    0.0,
+                                    heightFor(day.goal) - 0.5,
+                                  ),
+                                  child: CustomPaint(
+                                    key: ValueKey('trend-target-${day.date}'),
+                                    size: Size(barWidth * 1.4, 1),
+                                    painter: const _TargetDashes(),
                                   ),
                                 ),
-                              ),
-                            Positioned(
-                              bottom: math.max(0.0, heightFor(day.goal) - 0.5),
-                              child: CustomPaint(
-                                key: ValueKey('trend-target-${day.date}'),
-                                size: Size(barWidth * 1.25, 1),
-                                painter: const _TargetDashes(),
-                              ),
+                              ],
                             ),
-                          ],
+                          ),
                         ),
-                      ),
-                    ),
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -143,7 +164,7 @@ class CalorieTrendChart extends StatelessWidget {
                 overflow: TextOverflow.clip,
                 style: today
                     ? label?.copyWith(color: ink, fontWeight: FontWeight.w700)
-                    : label,
+                    : label?.copyWith(color: muted.withValues(alpha: 0.8)),
               ),
             ),
           ],
@@ -158,10 +179,10 @@ class _TargetDashes extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final paint = Paint()..color = Colors.white.withValues(alpha: 0.25);
-    for (var x = 0.0; x < size.width; x += 6) {
+    final paint = Paint()..color = Colors.white.withValues(alpha: 0.18);
+    for (var x = 0.0; x < size.width; x += 5) {
       canvas.drawRect(
-        Rect.fromLTRB(x, 0, math.min(x + 3, size.width), 1),
+        Rect.fromLTRB(x, 0, math.min(x + 2.5, size.width), 1),
         paint,
       );
     }

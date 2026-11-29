@@ -21,7 +21,7 @@ Future<T?> pushPage<T>(
   Widget page, {
   BuildContext? sourceContext,
   Color sourceColor = panel,
-  double sourceRadius = 28,
+  double sourceRadius = 22,
 }) => Navigator.of(context).push<T>(
   ExpandCardRoute<T>(
     builder: (_) => page,
@@ -36,19 +36,19 @@ void openChat(
   BuildContext context, {
   bool camera = false,
   BuildContext? sourceContext,
-  double sourceRadius = 28,
+  double sourceRadius = 22,
 }) => pushPage<void>(
   context,
   ChatScreen(startCamera: camera),
   sourceContext: sourceContext,
-  sourceColor: const Color(0xFF12322A),
+  sourceColor: panel,
   sourceRadius: sourceRadius,
 );
 
 void openRecords(
   BuildContext context, {
   BuildContext? sourceContext,
-  Color sourceColor = const Color(0xFF2D1620),
+  Color sourceColor = panel,
 }) => pushPage<void>(
   context,
   const AppPage(title: '记录与趋势', child: RecordsPage()),
@@ -61,7 +61,8 @@ void openPlans(BuildContext context, {BuildContext? sourceContext}) =>
       context,
       const IntakePlansPage(),
       sourceContext: sourceContext,
-      sourceColor: const Color(0xFF102C21),
+      sourceColor: panel,
+      sourceRadius: 18,
     );
 
 void openUsage(BuildContext context, {BuildContext? sourceContext}) =>
@@ -69,7 +70,8 @@ void openUsage(BuildContext context, {BuildContext? sourceContext}) =>
       context,
       const AppPage(title: '用量', child: UsagePage()),
       sourceContext: sourceContext,
-      sourceColor: const Color(0xFF122838),
+      sourceColor: panel,
+      sourceRadius: 18,
     );
 
 void openProfile(BuildContext context, {BuildContext? sourceContext}) =>
@@ -77,7 +79,8 @@ void openProfile(BuildContext context, {BuildContext? sourceContext}) =>
       context,
       const AppPage(title: '身体资料', child: BodyProfilePage()),
       sourceContext: sourceContext,
-      sourceColor: const Color(0xFF2D200C),
+      sourceColor: panel,
+      sourceRadius: 18,
     );
 
 void openPacks(BuildContext context, {BuildContext? sourceContext}) =>
@@ -85,7 +88,8 @@ void openPacks(BuildContext context, {BuildContext? sourceContext}) =>
       context,
       const AppPage(title: '数据包', child: PacksPage()),
       sourceContext: sourceContext,
-      sourceColor: const Color(0xFF1D2422),
+      sourceColor: panel,
+      sourceRadius: 18,
     );
 
 void openSettings(BuildContext context, {BuildContext? sourceContext}) =>
@@ -99,7 +103,7 @@ void openSettings(BuildContext context, {BuildContext? sourceContext}) =>
       ),
       sourceContext: sourceContext,
       sourceColor: panel,
-      sourceRadius: 22,
+      sourceRadius: 20,
     );
 
 class HomePage extends ConsumerWidget {
@@ -126,50 +130,44 @@ class HomePage extends ConsumerWidget {
               ref.watch(usageProvider).valueOrNull ?? const [],
               dayKey(DateTime.now()),
             );
-            final tiles = [
-              _MiniCard(
-                key: const ValueKey('home-usage'),
-                title: '用量',
-                subtitle: context.tr('今日'),
-                value: '${compactTokens(todayUsage.total)} tokens',
-                colors: const [Color(0xFF15304A), Color(0xFF0D1C2B)],
-                tint: sky,
-                icon: Icons.data_usage_rounded,
-                onTap: (cardContext) =>
-                    openUsage(context, sourceContext: cardContext),
-              ),
-              _MiniCard(
+            final quickItems = [
+              _QuickItem(
                 key: const ValueKey('home-plans'),
                 title: '方案',
                 subtitle: activePlan.name,
-                value: '${journal.goal.round()} kcal',
-                colors: const [Color(0xFF14382A), Color(0xFF0C2018)],
-                tint: const Color(0xFF8FE8BD),
-                icon: Icons.tune_rounded,
+                number: '${journal.goal.round()}',
+                unit: 'kcal',
+                icon: Icons.calendar_today_outlined,
                 onTap: (cardContext) =>
                     openPlans(context, sourceContext: cardContext),
               ),
-              _MiniCard(
+              _QuickItem(
                 key: const ValueKey('home-profile'),
                 title: '资料',
-                value: _latestWeight(journal) == null
+                number: _latestWeight(journal) == null
                     ? '未填写'
-                    : '${amount(_latestWeight(journal)!)} kg',
-                colors: const [Color(0xFF3C2A10), Color(0xFF22190A)],
-                tint: amber,
-                icon: Icons.person_rounded,
+                    : amount(_latestWeight(journal)!),
+                unit: _latestWeight(journal) == null ? null : 'kg',
+                icon: Icons.person_outline_rounded,
                 onTap: (cardContext) =>
                     openProfile(context, sourceContext: cardContext),
               ),
-              _MiniCard(
+              _QuickItem(
                 key: const ValueKey('home-packs'),
                 title: '数据',
-                value: '$installed/${dataPacks.length}',
-                colors: const [Color(0xFF242D2B), Color(0xFF161C1B)],
-                tint: const Color(0xFFB7C4BF),
-                icon: Icons.layers_rounded,
+                number: '$installed/${dataPacks.length}',
+                icon: Icons.layers_outlined,
                 onTap: (cardContext) =>
                     openPacks(context, sourceContext: cardContext),
+              ),
+              _QuickItem(
+                key: const ValueKey('home-usage'),
+                title: '用量',
+                subtitle: context.tr('今日'),
+                number: '${compactTokens(todayUsage.total)} tokens',
+                icon: Icons.data_usage_rounded,
+                onTap: (cardContext) =>
+                    openUsage(context, sourceContext: cardContext),
               ),
             ];
 
@@ -189,9 +187,9 @@ class HomePage extends ConsumerWidget {
                   parent: BouncingScrollPhysics(),
                 ),
                 padding: EdgeInsets.fromLTRB(
-                  compact ? 12 : 16,
-                  8,
-                  compact ? 12 : 16,
+                  compact ? 14 : 18,
+                  10,
+                  compact ? 14 : 18,
                   28 + MediaQuery.paddingOf(context).bottom,
                 ),
                 children: [
@@ -202,7 +200,7 @@ class HomePage extends ConsumerWidget {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           Padding(
-                            padding: const EdgeInsets.fromLTRB(4, 4, 0, 14),
+                            padding: const EdgeInsets.fromLTRB(2, 4, 0, 18),
                             child: Row(
                               children: [
                                 Expanded(
@@ -212,24 +210,27 @@ class HomePage extends ConsumerWidget {
                                     children: [
                                       AppText(
                                         _greeting(),
-                                        style: Theme.of(
-                                          context,
-                                        ).textTheme.bodySmall,
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodySmall
+                                            ?.copyWith(letterSpacing: 0.2),
                                       ),
                                       const SizedBox(height: 2),
                                       AppText(
                                         'Chatalorie',
-                                        style: Theme.of(
-                                          context,
-                                        ).textTheme.headlineSmall,
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .headlineSmall
+                                            ?.copyWith(letterSpacing: -0.5),
                                       ),
                                     ],
                                   ),
                                 ),
                                 Builder(
                                   builder: (buttonContext) => CircleButton(
-                                    icon: Icons.settings_rounded,
+                                    icon: Icons.settings_outlined,
                                     tooltip: '设置',
+                                    size: 40,
                                     onPressed: () => openSettings(
                                       context,
                                       sourceContext: buttonContext,
@@ -260,29 +261,13 @@ class HomePage extends ConsumerWidget {
                               ),
                             ),
                             SizedBox(height: gap),
-                            Row(
-                              children: [
-                                for (var i = 0; i < tiles.length; i++) ...[
-                                  if (i > 0) SizedBox(width: gap),
-                                  Expanded(child: tiles[i]),
-                                ],
-                              ],
-                            ),
+                            _QuickGroup(items: quickItems, horizontal: true),
                           ] else ...[
                             chat,
                             SizedBox(height: gap),
                             trend,
                             SizedBox(height: gap),
-                            for (var row = 0; row < 2; row++) ...[
-                              if (row > 0) SizedBox(height: gap),
-                              Row(
-                                children: [
-                                  Expanded(child: tiles[row * 2]),
-                                  SizedBox(width: gap),
-                                  Expanded(child: tiles[row * 2 + 1]),
-                                ],
-                              ),
-                            ],
+                            _QuickGroup(items: quickItems, horizontal: false),
                           ],
                         ],
                       ),
@@ -314,36 +299,43 @@ double? _latestWeight(Journal journal) {
   return weights.isEmpty ? journal.nutrition?.kg : weights.first.kg;
 }
 
-/// A tappable gradient card that passes its own context for expand-out routing.
-class _GlowCard extends StatelessWidget {
-  const _GlowCard({
+/// Clean dark surface card with restrained border and optional subtle top tint.
+class _HomeCard extends StatelessWidget {
+  const _HomeCard({
     super.key,
-    required this.colors,
     required this.child,
     required this.onTap,
-    this.height,
-    this.padding = const EdgeInsets.all(18),
+    this.padding = const EdgeInsets.all(20),
+    this.radius = 22,
+    this.topTint,
   });
-  final List<Color> colors;
+
   final Widget child;
   final void Function(BuildContext cardContext) onTap;
-  final double? height;
   final EdgeInsets padding;
+  final double radius;
+  final Color? topTint;
 
   @override
   Widget build(BuildContext context) => Builder(
     builder: (cardContext) => Pressable(
       onTap: () => onTap(cardContext),
-      scale: 0.98,
+      scale: 0.985,
       child: Container(
-        height: height,
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(28),
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: colors,
-          ),
+          color: panel,
+          borderRadius: BorderRadius.circular(radius),
+          gradient: topTint == null
+              ? null
+              : LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  stops: const [0.0, 0.55],
+                  colors: [
+                    Color.alphaBlend(topTint!.withValues(alpha: 0.07), panel),
+                    panel,
+                  ],
+                ),
           border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
         ),
         clipBehavior: Clip.antiAlias,
@@ -368,6 +360,8 @@ class _ChatCard extends StatelessWidget {
     final target = journal.nutritionOn(day);
     final goal = target?.calories ?? journal.goal;
     final ratio = goal <= 0 ? 0.0 : total / goal;
+    final overGoal = total > goal;
+    final statusColor = overGoal ? amber : accent;
     double macro(String key) =>
         meals.fold(0.0, (sum, meal) => sum + meal.macro(key));
     final percentages = macroEnergyPercentages(
@@ -383,165 +377,172 @@ class _ChatCard extends StatelessWidget {
       context,
     ).textTheme.bodySmall?.copyWith(fontFeatures: numFeatures);
 
-    return _GlowCard(
+    return _HomeCard(
       key: const ValueKey('home-chat'),
-      colors: const [Color(0xFF16453A), Color(0xFF0F2520), Color(0xFF0C1A17)],
+      topTint: statusColor,
+      padding: EdgeInsets.all(compact ? 16 : 20),
       onTap: (cardContext) => openChat(context, sourceContext: cardContext),
-      child: Stack(
-        clipBehavior: Clip.none,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Positioned(
-            right: 4,
-            top: -2,
-            child: _Sparkle(size: 72, color: Color(0xFF2DA87F)),
-          ),
-          const Positioned(
-            right: 70,
-            top: 46,
-            child: _Sparkle(size: 26, color: Color(0xFF218666)),
-          ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          Row(
             children: [
-              Row(
-                children: [
-                  AppText('对话', style: Theme.of(context).textTheme.titleLarge),
-                  const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: (ratio > 1 ? amber : accent).withValues(
-                        alpha: 0.16,
+              AppText('对话', style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: statusColor.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(99),
+                  border: Border.all(
+                    color: statusColor.withValues(alpha: 0.22),
+                  ),
+                ),
+                child: Text(
+                  '${(ratio * 100).round()}%',
+                  style: numStyle(
+                    11.5,
+                    color: statusColor,
+                    weight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const Spacer(),
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 18,
+                color: muted.withValues(alpha: 0.65),
+              ),
+            ],
+          ),
+          SizedBox(height: compact ? 18 : 22),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text(
+                total.round().toString(),
+                style: numStyle(
+                  compact ? 40 : 46,
+                  color: overGoal ? amber : ink,
+                ).copyWith(letterSpacing: -1.4, height: 1.0),
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  '/ ${goal.round()} kcal',
+                  style: numStyle(14, color: muted, weight: FontWeight.w500),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(99),
+            child: SizedBox(
+              key: const ValueKey('home-pcf-bar'),
+              height: 5,
+              child: ColoredBox(
+                color: Colors.white.withValues(alpha: 0.06),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final nutrient in nutrients)
+                      if (percentages[nutrient.key] case final percent?
+                          when percent > 0)
+                        Expanded(
+                          flex: (percent * 100).round().clamp(1, 10000),
+                          child: ColoredBox(color: nutrient.color),
+                        ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 14,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              for (final nutrient in nutrients)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox.square(
+                      dimension: 6,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: nutrient.color,
+                          shape: BoxShape.circle,
+                        ),
                       ),
-                      borderRadius: BorderRadius.circular(99),
                     ),
-                    child: Text(
-                      '${(ratio * 100).round()}%',
-                      style: numStyle(12, color: ratio > 1 ? amber : accent),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 2),
-              AppText(
-                '拍照或说一句，就能记下这一餐',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-              SizedBox(height: compact ? 24 : 32),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.baseline,
-                textBaseline: TextBaseline.alphabetic,
-                children: [
-                  Text(
-                    total.round().toString(),
-                    style: numStyle(
-                      compact ? 38 : 44,
-                      color: total > goal ? amber : ink,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Text(
-                      '/ ${goal.round()} kcal',
-                      style: numStyle(
-                        14,
-                        color: muted,
-                        weight: FontWeight.w500,
+                    const SizedBox(width: 5),
+                    Text(
+                      '${nutrient.letter} ${macro(nutrient.key).round()}g',
+                      semanticsLabel:
+                          '${context.tr(nutrient.label)} ${macro(nutrient.key).round()}g',
+                      style: small?.copyWith(
+                        color: ink.withValues(alpha: 0.82),
+                        fontWeight: FontWeight.w500,
                       ),
                     ),
+                  ],
+                ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          Row(
+            children: [
+              Expanded(
+                child: Container(
+                  height: 44,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  decoration: BoxDecoration(
+                    color: raised,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.05),
+                    ),
                   ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(99),
-                          child: SizedBox(
-                            key: const ValueKey('home-pcf-bar'),
-                            height: 7,
-                            child: ColoredBox(
-                              color: Colors.white.withValues(alpha: 0.07),
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  for (final nutrient in nutrients)
-                                    if (percentages[nutrient.key]
-                                        case final percent? when percent > 0)
-                                      Expanded(
-                                        flex: (percent * 100).round().clamp(
-                                          1,
-                                          10000,
-                                        ),
-                                        child: ColoredBox(
-                                          color: nutrient.color,
-                                        ),
-                                      ),
-                                ],
-                              ),
-                            ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.chat_bubble_outline_rounded,
+                        size: 15,
+                        color: muted.withValues(alpha: 0.85),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: AppText(
+                          '拍照或说一句，就能记下这一餐',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: muted,
                           ),
                         ),
-                        const SizedBox(height: 10),
-                        Wrap(
-                          spacing: 10,
-                          runSpacing: 4,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            for (final nutrient in nutrients)
-                              Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  SizedBox.square(
-                                    dimension: 6,
-                                    child: DecoratedBox(
-                                      decoration: BoxDecoration(
-                                        color: nutrient.color,
-                                        shape: BoxShape.circle,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    '${nutrient.letter} ${macro(nutrient.key).round()}g',
-                                    semanticsLabel:
-                                        '${context.tr(nutrient.label)} ${macro(nutrient.key).round()}g',
-                                    style: small?.copyWith(
-                                      color: nutrient.color,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 14),
-                  Builder(
-                    builder: (buttonContext) => CircleButton(
-                      icon: Icons.photo_camera_rounded,
-                      tooltip: '拍照记录',
-                      size: 50,
-                      color: const Color(0xFF1E5B4B),
-                      foreground: ink,
-                      onPressed: () => openChat(
-                        context,
-                        camera: true,
-                        sourceContext: buttonContext,
-                        sourceRadius: 25,
                       ),
-                    ),
+                    ],
                   ),
-                ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              Builder(
+                builder: (buttonContext) => CircleButton(
+                  icon: Icons.photo_camera_rounded,
+                  tooltip: '拍照记录',
+                  size: 44,
+                  color: accent,
+                  foreground: onAccent,
+                  onPressed: () => openChat(
+                    context,
+                    camera: true,
+                    sourceContext: buttonContext,
+                    sourceRadius: 22,
+                  ),
+                ),
               ),
             ],
           ),
@@ -572,191 +573,282 @@ class _TrendCard extends StatelessWidget {
     final delta = latest == null || previous == null
         ? null
         : latest.kg - previous.kg;
+    final compact = MediaQuery.sizeOf(context).width < compactPhoneWidth;
     final small = Theme.of(context).textTheme.bodySmall;
 
-    return _GlowCard(
+    return _HomeCard(
       key: const ValueKey('home-trend'),
-      colors: const [Color(0xFF2C1B4A), Color(0xFF1B1231), Color(0xFF140E23)],
+      padding: EdgeInsets.all(compact ? 16 : 20),
       onTap: (cardContext) => openRecords(
         context,
         sourceContext: cardContext,
-        sourceColor: const Color(0xFF21153B),
+        sourceColor: panel,
       ),
-      child: Stack(
-        clipBehavior: Clip.none,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Positioned(
-            right: 0,
-            top: 0,
-            child: Icon(
-              Icons.trending_up_rounded,
-              size: 46,
-              color: violet.withValues(alpha: 0.45),
-            ),
-          ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          Row(
             children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.baseline,
-                textBaseline: TextBaseline.alphabetic,
-                children: [
-                  AppText('趋势', style: Theme.of(context).textTheme.titleLarge),
-                  const SizedBox(width: 10),
-                  Flexible(
-                    child: Text(
-                      '${context.tr('今日目标')} ${days.last.goal.round()}',
-                      style: small,
-                    ),
-                  ),
-                  const SizedBox(width: 46),
-                ],
+              AppText('趋势', style: Theme.of(context).textTheme.titleMedium),
+              const Spacer(),
+              Text(
+                '${context.tr('今日目标')} ${days.last.goal.round()}',
+                style: small?.copyWith(fontFeatures: numFeatures),
               ),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 8,
-                runSpacing: 2,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  AppText('7日均', style: small),
-                  Text(
-                    average == null ? '—' : '${average.round()} kcal',
-                    style: numStyle(14),
-                  ),
-                  if (latest != null)
-                    Text(
-                      '${amount(latest.kg)}kg',
-                      style: numStyle(14, weight: FontWeight.w500),
-                    ),
-                  if (delta != null)
-                    Text(
-                      '(${delta > 0 ? '+' : ''}${delta.toStringAsFixed(1)})',
-                      style: numStyle(
-                        13,
-                        color: delta <= 0 ? amber : rose,
-                        weight: FontWeight.w600,
-                      ),
-                    ),
-                ],
+              const SizedBox(width: 4),
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 18,
+                color: muted.withValues(alpha: 0.65),
               ),
-              const SizedBox(height: 14),
-              CalorieTrendChart(days: days, compact: true),
             ],
           ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 8,
+            runSpacing: 2,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              AppText('7日均', style: small),
+              Text(
+                average == null ? '—' : '${average.round()} kcal',
+                style: numStyle(13.5, color: ink, weight: FontWeight.w600),
+              ),
+              if (latest != null) ...[
+                Text('·', style: small),
+                Text(
+                  '${amount(latest.kg)}kg',
+                  style: numStyle(13.5, color: ink, weight: FontWeight.w500),
+                ),
+              ],
+              if (delta != null)
+                Text(
+                  '(${delta > 0 ? '+' : ''}${delta.toStringAsFixed(1)})',
+                  style: numStyle(
+                    12.5,
+                    color: delta <= 0 ? accent : amber,
+                    weight: FontWeight.w600,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          CalorieTrendChart(days: days, compact: true),
         ],
       ),
     );
   }
 }
 
-class _MiniCard extends StatelessWidget {
-  const _MiniCard({
-    super.key,
+class _QuickItem {
+  const _QuickItem({
+    required this.key,
     required this.title,
-    required this.value,
+    required this.number,
+    this.unit,
     this.subtitle,
-    required this.colors,
-    required this.tint,
     required this.icon,
     required this.onTap,
   });
+
+  final Key key;
   final String title;
-  final String value;
+  final String number;
+  final String? unit;
   final String? subtitle;
-  final List<Color> colors;
-  final Color tint;
   final IconData icon;
   final void Function(BuildContext cardContext) onTap;
+}
+
+class _QuickGroup extends StatelessWidget {
+  const _QuickGroup({required this.items, required this.horizontal});
+
+  final List<_QuickItem> items;
+  final bool horizontal;
 
   @override
-  Widget build(BuildContext context) => _GlowCard(
-    colors: colors,
-    onTap: onTap,
-    height: 132,
-    padding: const EdgeInsets.fromLTRB(18, 16, 14, 16),
-    child: Stack(
-      clipBehavior: Clip.none,
-      children: [
-        Positioned(
-          right: -14,
-          bottom: -22,
-          child: Icon(icon, size: 80, color: tint.withValues(alpha: 0.2)),
-        ),
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            AppText(
-              title,
-              style: Theme.of(
-                context,
-              ).textTheme.titleMedium?.copyWith(fontSize: 17),
-            ),
-            if (subtitle != null) ...[
-              const SizedBox(height: 3),
-              Text(
-                subtitle!,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: tint.withValues(alpha: 0.65),
-                  fontSize: 11.5,
-                ),
+  Widget build(BuildContext context) {
+    final divider = Colors.white.withValues(alpha: 0.055);
+    return Container(
+      decoration: BoxDecoration(
+        color: panel,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: horizontal
+          ? IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var i = 0; i < items.length; i++) ...[
+                    if (i > 0) Container(width: 1, color: divider),
+                    Expanded(child: _QuickRow(item: items[i], stacked: true)),
+                  ],
+                ],
               ),
-            ],
-            const Spacer(),
-            AppText(
-              value,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: numStyle(13.5, color: tint, weight: FontWeight.w600),
+            )
+          : Column(
+              children: [
+                for (var i = 0; i < items.length; i++) ...[
+                  if (i > 0)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 50, right: 16),
+                      child: Container(height: 1, color: divider),
+                    ),
+                  _QuickRow(item: items[i], stacked: false),
+                ],
+              ],
             ),
-          ],
-        ),
-      ],
-    ),
-  );
-}
-
-/// Crisp geometric four-pointed sparkle without runtime blur filters.
-class _Sparkle extends StatelessWidget {
-  const _Sparkle({required this.size, required this.color});
-  final double size;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) =>
-      CustomPaint(size: Size.square(size), painter: _SparklePainter(color));
-}
-
-class _SparklePainter extends CustomPainter {
-  _SparklePainter(this.color);
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final c = size.center(Offset.zero);
-    final r = size.width / 2;
-    final pinch = r * 0.16;
-    final path = Path()
-      ..moveTo(c.dx, c.dy - r)
-      ..quadraticBezierTo(c.dx + pinch, c.dy - pinch, c.dx + r, c.dy)
-      ..quadraticBezierTo(c.dx + pinch, c.dy + pinch, c.dx, c.dy + r)
-      ..quadraticBezierTo(c.dx - pinch, c.dy + pinch, c.dx - r, c.dy)
-      ..quadraticBezierTo(c.dx - pinch, c.dy - pinch, c.dx, c.dy - r)
-      ..close();
-    canvas.drawPath(
-      path,
-      Paint()
-        ..shader = RadialGradient(
-          colors: [
-            color.withValues(alpha: 0.55),
-            color.withValues(alpha: 0.12),
-          ],
-        ).createShader(Rect.fromCircle(center: c, radius: r)),
     );
   }
+}
+
+class _QuickRow extends StatelessWidget {
+  const _QuickRow({required this.item, required this.stacked});
+
+  final _QuickItem item;
+  final bool stacked;
 
   @override
-  bool shouldRepaint(covariant _SparklePainter oldDelegate) =>
-      oldDelegate.color != color;
+  Widget build(BuildContext context) {
+    final valueWidget = Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.baseline,
+      textBaseline: TextBaseline.alphabetic,
+      children: [
+        AppText(
+          item.number,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: numStyle(14.5, color: ink, weight: FontWeight.w600),
+        ),
+        if (item.unit != null) ...[
+          const SizedBox(width: 3),
+          Text(
+            item.unit!,
+            style: numStyle(11.5, color: muted, weight: FontWeight.w500),
+          ),
+        ],
+      ],
+    );
+
+    return Builder(
+      key: item.key,
+      builder: (rowContext) => Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: () => item.onTap(rowContext),
+          highlightColor: Colors.white.withValues(alpha: 0.03),
+          splashColor: Colors.white.withValues(alpha: 0.04),
+          child: stacked
+              ? Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            item.icon,
+                            size: 16,
+                            color: muted.withValues(alpha: 0.85),
+                          ),
+                          const SizedBox(width: 7),
+                          Expanded(
+                            child: AppText(
+                              item.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.bodyMedium
+                                  ?.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 14,
+                                  ),
+                            ),
+                          ),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            size: 16,
+                            color: muted.withValues(alpha: 0.4),
+                          ),
+                        ],
+                      ),
+                      if (item.subtitle != null) ...[
+                        const SizedBox(height: 3),
+                        Text(
+                          item.subtitle!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(fontSize: 11.5),
+                        ),
+                      ],
+                      const SizedBox(height: 10),
+                      valueWidget,
+                    ],
+                  ),
+                )
+              : SizedBox(
+                  height: 52,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: 22,
+                          child: Icon(
+                            item.icon,
+                            size: 18,
+                            color: muted.withValues(alpha: 0.88),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Row(
+                            children: [
+                              AppText(
+                                item.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.bodyMedium
+                                    ?.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 14.5,
+                                    ),
+                              ),
+                              if (item.subtitle != null) ...[
+                                const SizedBox(width: 8),
+                                Flexible(
+                                  child: Text(
+                                    item.subtitle!,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(context).textTheme.bodySmall
+                                        ?.copyWith(
+                                          fontSize: 12.5,
+                                          color: muted.withValues(alpha: 0.78),
+                                        ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        valueWidget,
+                        const SizedBox(width: 6),
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          size: 17,
+                          color: muted.withValues(alpha: 0.38),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+        ),
+      ),
+    );
+  }
 }

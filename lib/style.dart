@@ -155,12 +155,12 @@ class Surface extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
     width: double.infinity,
-    padding: padding ?? EdgeInsets.all(MediaQuery.sizeOf(context).width < compactPhoneWidth ? 14 : 18),
+    padding: padding ?? EdgeInsets.all(MediaQuery.sizeOf(context).width < compactPhoneWidth ? 16 : 18),
     decoration: BoxDecoration(
       color: gradient == null ? color ?? panel : null,
       gradient: gradient,
-      borderRadius: BorderRadius.circular(24),
-      border: Border.all(color: Colors.white.withValues(alpha: 0.035)),
+      borderRadius: BorderRadius.circular(22),
+      border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
     ),
     child: Material(type: MaterialType.transparency, child: child),
   );
@@ -176,7 +176,11 @@ class Tile extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
     padding: padding,
-    decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(16)),
+    decoration: BoxDecoration(
+      color: color,
+      borderRadius: BorderRadius.circular(14),
+      border: Border.all(color: Colors.white.withValues(alpha: 0.04)),
+    ),
     child: child,
   );
 }
@@ -195,6 +199,8 @@ class InlineActionError extends StatelessWidget {
   );
 }
 
+const floatingHeaderHeight = 58.0;
+
 class ContentColumn extends StatelessWidget {
   const ContentColumn({super.key, required this.children, this.animate = false});
   final List<Widget> children;
@@ -206,7 +212,7 @@ class ContentColumn extends StatelessWidget {
   Widget build(BuildContext context) => ListView(
     padding: EdgeInsets.fromLTRB(
       MediaQuery.sizeOf(context).width < compactPhoneWidth ? 12 : 16,
-      12,
+      12 + MediaQuery.paddingOf(context).top,
       MediaQuery.sizeOf(context).width < compactPhoneWidth ? 12 : 16,
       32 + MediaQuery.paddingOf(context).bottom,
     ),
@@ -243,7 +249,7 @@ class CircleButton extends StatelessWidget {
       child: Container(
         width: size, height: size,
         decoration: BoxDecoration(color: color, shape: BoxShape.circle,
-          border: Border.all(color: Colors.white.withValues(alpha: 0.04))),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.06))),
         child: glyph == null
             ? Icon(icon, size: size * 0.45, color: onPressed == null ? muted : foreground)
             : Center(child: glyph),
@@ -252,37 +258,147 @@ class CircleButton extends StatelessWidget {
   );
 }
 
-/// Full-screen page with the round back button header from the design.
-class AppPage extends StatelessWidget {
+/// Full-screen page with a transparent floating header; title fades out on scroll.
+class AppPage extends StatefulWidget {
   const AppPage({super.key, required this.title, required this.child, this.actions = const []});
   final String title;
   final Widget child;
   final List<Widget> actions;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    body: SafeArea(bottom: false, child: Column(children: [
-      PageHeader(title: title, actions: actions),
-      Expanded(child: child),
-    ])),
+  State<AppPage> createState() => _AppPageState();
+}
+
+class _AppPageState extends State<AppPage> {
+  double _titleOpacity = 1.0;
+
+  bool _onScroll(ScrollNotification notification) {
+    if (notification.depth != 0 || notification.metrics.axis != Axis.vertical) {
+      return false;
+    }
+    final next = (1.0 - (notification.metrics.pixels / 28.0)).clamp(0.0, 1.0);
+    if ((next - _titleOpacity).abs() > 0.01) {
+      setState(() => _titleOpacity = next);
+    }
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    return Scaffold(
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: NotificationListener<ScrollNotification>(
+              onNotification: _onScroll,
+              child: MediaQuery(
+                data: media.copyWith(
+                  padding: media.padding.copyWith(
+                    top: media.padding.top + floatingHeaderHeight,
+                  ),
+                ),
+                child: widget.child,
+              ),
+            ),
+          ),
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: FloatingHeaderBackdrop(
+              child: SafeArea(
+                bottom: false,
+                child: PageHeader(
+                  title: widget.title,
+                  actions: widget.actions,
+                  titleOpacity: _titleOpacity,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Soft translucent fade behind floating page headers without a hard edge.
+class FloatingHeaderBackdrop extends StatelessWidget {
+  const FloatingHeaderBackdrop({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    children: [
+      Positioned.fill(
+        child: IgnorePointer(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                stops: const [0.0, 0.55, 1.0],
+                colors: [
+                  canvas.withValues(alpha: 0.72),
+                  canvas.withValues(alpha: 0.25),
+                  canvas.withValues(alpha: 0.0),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+      child,
+    ],
   );
 }
 
 class PageHeader extends StatelessWidget {
-  const PageHeader({super.key, required this.title, this.actions = const []});
+  const PageHeader({
+    super.key,
+    required this.title,
+    this.actions = const [],
+    this.titleOpacity = 1.0,
+  });
   final String title;
   final List<Widget> actions;
+  final double titleOpacity;
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+    padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
     child: Row(children: [
       if (Navigator.of(context).canPop()) ...[
-        CircleButton(icon: Icons.arrow_back_rounded, tooltip: '返回', onPressed: () => Navigator.of(context).maybePop()),
+        CircleButton(
+          icon: Icons.arrow_back_rounded,
+          tooltip: '返回',
+          size: 40,
+          color: panel.withValues(alpha: 0.8),
+          onPressed: () => Navigator.of(context).maybePop(),
+        ),
         const SizedBox(width: 12),
       ] else const SizedBox(width: 4),
-      Expanded(child: AppText(title, maxLines: 1, overflow: TextOverflow.ellipsis,
-        style: Theme.of(context).textTheme.titleLarge)),
+      Expanded(
+        child: IgnorePointer(
+          ignoring: titleOpacity < 0.05,
+          child: Opacity(
+            opacity: titleOpacity,
+            child: Transform.translate(
+              offset: Offset(0, -6 * (1 - titleOpacity)),
+              child: AppText(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                  fontSize: 19,
+                  letterSpacing: -0.2,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
       ...actions,
     ]),
   );
@@ -290,18 +406,21 @@ class PageHeader extends StatelessWidget {
 
 /// A section heading with an optional trailing widget.
 class SectionTitle extends StatelessWidget {
-  const SectionTitle(this.title, {super.key, this.trailing, this.icon, this.color = ink});
+  const SectionTitle(this.title, {super.key, this.trailing, this.icon, this.color});
   final String title;
   final Widget? trailing;
   final IconData? icon;
-  final Color color;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(bottom: 12),
     child: Row(children: [
-      if (icon != null) ...[Icon(icon, size: 17, color: color), const SizedBox(width: 6)],
-      Expanded(child: AppText(title, style: Theme.of(context).textTheme.titleMedium)),
+      if (icon != null) ...[
+        Icon(icon, size: 16, color: color ?? muted.withValues(alpha: 0.85)),
+        const SizedBox(width: 7),
+      ],
+      Expanded(child: AppText(title, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontSize: 15))),
       ?trailing,
     ]),
   );
@@ -309,7 +428,7 @@ class SectionTitle extends StatelessWidget {
 
 /// Rounded animated progress bar.
 class MacroBar extends StatelessWidget {
-  const MacroBar({super.key, required this.value, required this.color, this.height = 8});
+  const MacroBar({super.key, required this.value, required this.color, this.height = 5});
   final double value;
   final Color color;
   final double height;
@@ -318,7 +437,7 @@ class MacroBar extends StatelessWidget {
   Widget build(BuildContext context) => ClipRRect(
     borderRadius: BorderRadius.circular(99),
     child: Container(
-      height: height, color: Colors.white.withValues(alpha: 0.07),
+      height: height, color: Colors.white.withValues(alpha: 0.06),
       alignment: Alignment.centerLeft,
       child: TweenAnimationBuilder<double>(
         tween: Tween(begin: 0, end: value.clamp(0, 1).toDouble()),
@@ -329,7 +448,7 @@ class MacroBar extends StatelessWidget {
           heightFactor: 1,
           child: DecoratedBox(decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(99),
-            gradient: LinearGradient(colors: [color.withValues(alpha: 0.75), color]),
+            color: color,
           )),
         ),
       ),
@@ -372,7 +491,11 @@ class PillTabs extends StatelessWidget {
     return Container(
       height: height,
       padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(color: background, borderRadius: BorderRadius.circular(height / 2)),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(height / 2),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
+      ),
       child: LayoutBuilder(builder: (context, constraints) {
         final row = Row(mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min, children: [
           for (var i = 0; i < labels.length; i++) expand ? Expanded(child: tab(i)) : tab(i),
@@ -398,7 +521,7 @@ class PillTabs extends StatelessWidget {
       child: Container(decoration: BoxDecoration(
         color: indicator,
         borderRadius: BorderRadius.circular(height / 2),
-        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.25), blurRadius: 8, offset: const Offset(0, 2))],
+        border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
       )),
     ),
   ));

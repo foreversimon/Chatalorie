@@ -199,10 +199,14 @@ class _UsageSummary extends StatelessWidget {
         ? '0%'
         : '${(part * 100 / usage.total).toStringAsFixed(1)}%';
     return Surface(
-      gradient: const LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [Color(0xFF14304A), Color(0xFF0F1F2E), Color(0xFF0C1620)],
+      gradient: LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        stops: const [0.0, 0.55],
+        colors: [
+          Color.alphaBlend(sky.withValues(alpha: 0.06), panel),
+          panel,
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -219,7 +223,7 @@ class _UsageSummary extends StatelessWidget {
                   key: const ValueKey('usage-total'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: numStyle(compact ? 32 : 38),
+                  style: numStyle(compact ? 34 : 40).copyWith(letterSpacing: -1.1),
                 ),
               ),
               const SizedBox(width: 6),
@@ -236,7 +240,7 @@ class _UsageSummary extends StatelessWidget {
             style: small?.copyWith(fontFeatures: numFeatures),
           ),
           const SizedBox(height: 16),
-          UsageBar(usage: usage, height: 10),
+          UsageBar(usage: usage, height: 6),
           const SizedBox(height: 14),
           _LegendRow(
             color: usageCachedColor,
@@ -542,7 +546,7 @@ class _ModelUsage extends StatelessWidget {
               const SizedBox(width: 8),
               Text(
                 compactTokens(usage.total),
-                style: numStyle(15, color: sky),
+                style: numStyle(15, color: ink),
               ),
             ],
           ),

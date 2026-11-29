@@ -664,17 +664,15 @@ class _IntakePlansPageState extends ConsumerState<IntakePlansPage> {
           curve: Curves.easeOutCubic,
           padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
           decoration: BoxDecoration(
-            color: active
-                ? accent.withValues(alpha: 0.12)
-                : raised,
-            borderRadius: BorderRadius.circular(18),
+            color: raised,
+            borderRadius: BorderRadius.circular(16),
             border: Border.all(
               color: selected
-                  ? accent.withValues(alpha: 0.55)
+                  ? accent.withValues(alpha: 0.5)
                   : active
-                  ? accent.withValues(alpha: 0.25)
-                  : Colors.transparent,
-              width: 1.2,
+                  ? accent.withValues(alpha: 0.22)
+                  : Colors.white.withValues(alpha: 0.04),
+              width: 1,
             ),
           ),
           child: Row(

@@ -39,26 +39,30 @@ class BodyProfilePage extends ConsumerWidget {
       children: [
         if (profile != null) ...[
           Surface(
-            gradient: const LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [Color(0xFF15362A), Color(0xFF101F1A)],
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              stops: const [0.0, 0.55],
+              colors: [
+                Color.alphaBlend(accent.withValues(alpha: 0.06), panel),
+                panel,
+              ],
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
                   children: [
-                    const Icon(
+                    Icon(
                       Icons.local_fire_department_rounded,
-                      size: 18,
-                      color: accent,
+                      size: 16,
+                      color: muted.withValues(alpha: 0.85),
                     ),
-                    const SizedBox(width: 6),
+                    const SizedBox(width: 7),
                     Expanded(
                       child: AppText(
                         '代谢估算',
-                        style: Theme.of(context).textTheme.titleMedium,
+                        style: Theme.of(context).textTheme.titleMedium?.copyWith(fontSize: 15),
                       ),
                     ),
                     Container(
@@ -67,15 +71,18 @@ class BodyProfilePage extends ConsumerWidget {
                         vertical: 3,
                       ),
                       decoration: BoxDecoration(
-                        color: accent.withValues(alpha: 0.16),
+                        color: accent.withValues(alpha: 0.12),
                         borderRadius: BorderRadius.circular(99),
+                        border: Border.all(
+                          color: accent.withValues(alpha: 0.22),
+                        ),
                       ),
                       child: AppText(
                         profile.goal.label,
                         style: const TextStyle(
                           color: accent,
                           fontSize: 12,
-                          fontWeight: FontWeight.w700,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
                     ),
@@ -88,14 +95,14 @@ class BodyProfilePage extends ConsumerWidget {
                       context,
                       '基础代谢',
                       profile.restingCalories,
-                      muted,
+                      ink.withValues(alpha: 0.85),
                     ),
                     const SizedBox(width: 8),
                     _metric(
                       context,
                       '日常消耗',
                       profile.maintenanceCalories,
-                      amber,
+                      ink,
                     ),
                     const SizedBox(width: 8),
                     _metric(
@@ -128,16 +135,17 @@ class BodyProfilePage extends ConsumerWidget {
     Color color,
   ) => Expanded(
     child: Container(
-      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+      padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 10),
       decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.25),
+        color: raised,
         borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.04)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           AppText(label, style: Theme.of(context).textTheme.bodySmall),
-          const SizedBox(height: 4),
+          const SizedBox(height: 5),
           CountUp(kcal, style: numStyle(17, color: color)),
           Text(
             'kcal',

@@ -44,9 +44,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           Surface(
             padding: EdgeInsets.zero,
             child: ListTile(
-              leading: const Icon(Icons.graphic_eq_rounded, color: accent),
+              leading: Icon(Icons.graphic_eq_rounded, size: 19, color: muted.withValues(alpha: 0.9)),
               title: const AppText('离线语音'),
-              trailing: const Icon(Icons.chevron_right_rounded),
+              trailing: Icon(Icons.chevron_right_rounded, size: 18, color: muted.withValues(alpha: 0.45)),
               onTap: () => showVoiceModel(context),
             ),
           ),
@@ -59,7 +59,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               const SectionTitle(
                 '语言',
                 icon: Icons.translate_rounded,
-                color: accent,
               ),
               PillTabs(
                 labels: [for (final item in AppLanguage.values) item.label],
@@ -90,8 +89,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             children: [
               const SectionTitle(
                 '本地备份',
-                icon: Icons.backup_rounded,
-                color: sky,
+                icon: Icons.backup_outlined,
               ),
               const AppText(
                 '所有饮食、训练、体重和对话记录均保存在本机，可随时导出或合并恢复。',
@@ -150,9 +148,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         Surface(
           padding: EdgeInsets.zero,
           child: ListTile(
-            leading: const Icon(Icons.description_outlined, color: accent),
+            leading: Icon(Icons.description_outlined, size: 19, color: muted.withValues(alpha: 0.9)),
             title: const AppText('开源许可'),
-            trailing: const Icon(Icons.chevron_right_rounded),
+            trailing: Icon(Icons.chevron_right_rounded, size: 18, color: muted.withValues(alpha: 0.45)),
             onTap: () =>
                 showLicensePage(context: context, applicationName: 'Chatalorie'),
           ),
@@ -260,7 +258,6 @@ class _PacksPageState extends ConsumerState<PacksPage> {
               icon: category == PackCategory.food
                   ? Icons.restaurant_rounded
                   : Icons.fitness_center_rounded,
-              color: category == PackCategory.food ? accent : sky,
             ),
           ),
           for (final pack in dataPacks.where(

@@ -97,16 +97,28 @@ class _RecordsPageState extends ConsumerState<RecordsPage> {
               const SizedBox(height: 16),
               Row(children: [
                 Expanded(child: FilledButton.icon(onPressed: () => _edit(kind: 'meal'),
-                  style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8)),
-                  icon: const Icon(Icons.add_rounded, size: 18), label: const AppText('记饮食', maxLines: 1))),
+                  style: FilledButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    minimumSize: const Size(0, 44),
+                    textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, fontFamily: appFontFamily),
+                  ),
+                  icon: const Icon(Icons.add_rounded, size: 16), label: const AppText('记饮食', maxLines: 1))),
                 const SizedBox(width: 8),
                 Expanded(child: OutlinedButton.icon(onPressed: () => _edit(kind: 'workout'),
-                  style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8)),
-                  icon: const Icon(Icons.add_rounded, size: 18), label: const AppText('记训练', maxLines: 1))),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    minimumSize: const Size(0, 44),
+                    textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, fontFamily: appFontFamily),
+                  ),
+                  icon: const Icon(Icons.add_rounded, size: 16), label: const AppText('记训练', maxLines: 1))),
                 const SizedBox(width: 8),
                 Expanded(child: OutlinedButton.icon(onPressed: () => _edit(kind: 'weight'),
-                  style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8)),
-                  icon: const Icon(Icons.add_rounded, size: 18), label: const AppText('记体重', maxLines: 1))),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    minimumSize: const Size(0, 44),
+                    textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, fontFamily: appFontFamily),
+                  ),
+                  icon: const Icon(Icons.add_rounded, size: 16), label: const AppText('记体重', maxLines: 1))),
               ]),
             ])),
             const SizedBox(height: 12),
@@ -147,9 +159,9 @@ class _EntryGroups extends StatelessWidget {
       for (final kind in entryLabels.keys)
         if (entries.where((entry) => entry.kind == kind).toList() case final group when group.isNotEmpty) ...[
           Padding(padding: const EdgeInsets.only(top: 4, bottom: 8), child: Row(children: [
-            Icon(entryIcon(kind), size: 16, color: entryColor(kind)),
-            const SizedBox(width: 6),
-            AppText('${entryLabels[kind]}记录 (${group.length})', style: Theme.of(context).textTheme.titleMedium),
+            Icon(entryIcon(kind), size: 15, color: muted.withValues(alpha: 0.85)),
+            const SizedBox(width: 7),
+            AppText('${entryLabels[kind]}记录 (${group.length})', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontSize: 15)),
           ])),
           for (var i = 0; i < group.length; i++)
             Reveal(
@@ -158,14 +170,14 @@ class _EntryGroups extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(14, 12, 4, 12),
                 child: Row(children: [
                   Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    AppText(group[i].title, style: const TextStyle(fontWeight: FontWeight.w700)),
+                    AppText(group[i].title, style: const TextStyle(fontWeight: FontWeight.w600)),
                     const SizedBox(height: 3),
                     AppText(_summary(group[i]), style: small?.copyWith(fontFeatures: numFeatures)),
                   ])),
                   IconButton(tooltip: context.tr('编辑'), onPressed: () => edit(group[i]),
-                    icon: const Icon(Icons.edit_rounded, size: 18, color: muted)),
+                    icon: const Icon(Icons.edit_outlined, size: 18, color: muted)),
                   IconButton(tooltip: context.tr('删除'), onPressed: () => delete(group[i]),
-                    icon: const Icon(Icons.delete_rounded, size: 18, color: rose)),
+                    icon: Icon(Icons.delete_outline_rounded, size: 18, color: muted.withValues(alpha: 0.7))),
                 ]),
               )),
             ),
@@ -451,20 +463,12 @@ class _RecordCalendarState extends State<_RecordCalendar>
             height: 44,
             decoration: BoxDecoration(
               color: active ? accent : Colors.transparent,
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(11),
               border: Border.all(
                 color: isToday && !active
-                    ? accent.withValues(alpha: 0.6)
+                    ? accent.withValues(alpha: 0.55)
                     : Colors.transparent,
               ),
-              boxShadow: [
-                if (active)
-                  BoxShadow(
-                    color: accent.withValues(alpha: 0.35),
-                    blurRadius: 12,
-                    offset: const Offset(0, 4),
-                  ),
-              ],
             ),
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -728,10 +732,11 @@ class _VolumeChart extends StatelessWidget {
           barGroups: [
             for (var i = 0; i < days.length; i++) BarChartGroupData(x: i, barRods: [
               BarChartRodData(
-                toY: points[i] ?? 0, width: 22, borderRadius: BorderRadius.circular(7),
-                gradient: const LinearGradient(begin: Alignment.bottomCenter, end: Alignment.topCenter,
-                  colors: [Color(0xFF0F9C8A), Color(0xFF3DE6C8)]),
-                backDrawRodData: BackgroundBarChartRodData(show: true, toY: maxY / 1.2, color: raised.withValues(alpha: 0.6)),
+                toY: points[i] ?? 0,
+                width: 16,
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(5), bottom: Radius.circular(2)),
+                color: accent,
+                backDrawRodData: BackgroundBarChartRodData(show: true, toY: maxY / 1.2, color: Colors.white.withValues(alpha: 0.04)),
               ),
             ]),
           ],
@@ -777,7 +782,9 @@ class _MacroChart extends StatelessWidget {
           barGroups: [for (var index = 0; index < days.length; index++)
             BarChartGroupData(x: index, barRods: [
               BarChartRodData(
-                toY: total(values[index]), width: 22, borderRadius: BorderRadius.circular(7),
+                toY: total(values[index]),
+                width: 16,
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(5), bottom: Radius.circular(2)),
                 rodStackItems: () {
                   var from = 0.0;
                   return [
@@ -786,7 +793,7 @@ class _MacroChart extends StatelessWidget {
                         BarChartRodStackItem(from, from += grams, nutrient.color),
                   ];
                 }(),
-                backDrawRodData: BackgroundBarChartRodData(show: true, toY: maxY / 1.2, color: raised.withValues(alpha: 0.6)),
+                backDrawRodData: BackgroundBarChartRodData(show: true, toY: maxY / 1.2, color: Colors.white.withValues(alpha: 0.04)),
                 color: Colors.transparent,
               ),
             ]),
@@ -860,11 +867,11 @@ class _WeightChart extends StatelessWidget {
                 minY: points.map((entry) => entry.kg).reduce((a, b) => a < b ? a : b) - 0.6,
                 maxY: points.map((entry) => entry.kg).reduce((a, b) => a > b ? a : b) + 0.6,
                 lineBarsData: [LineChartBarData(
-                  isCurved: true, curveSmoothness: 0.25, color: violet, barWidth: 3,
+                  isCurved: true, curveSmoothness: 0.25, color: accent, barWidth: 2.2,
                   dotData: FlDotData(getDotPainter: (spot, _, _, _) =>
-                      FlDotCirclePainter(radius: 4, color: ink, strokeWidth: 2.5, strokeColor: violet)),
+                      FlDotCirclePainter(radius: 3.5, color: panel, strokeWidth: 2, strokeColor: accent)),
                   belowBarData: BarAreaData(show: true, gradient: LinearGradient(begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter, colors: [violet.withValues(alpha: 0.28), violet.withValues(alpha: 0)])),
+                    end: Alignment.bottomCenter, colors: [accent.withValues(alpha: 0.16), accent.withValues(alpha: 0)])),
                   spots: [for (var i = 0; i < points.length; i++) FlSpot(i.toDouble(), points[i].kg)],
                 )],
                 lineTouchData: LineTouchData(touchTooltipData: LineTouchTooltipData(

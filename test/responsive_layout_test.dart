@@ -1146,12 +1146,9 @@ void main() {
     expect(find.text('23.5%'), findsNothing);
     expect(find.text('52.9%'), findsNothing);
     final macroLabels = ['P 101g', 'C 101g', 'F 101g'];
-    expect(
-      macroLabels.map(
-        (label) => tester.widget<Text>(find.text(label)).style?.color,
-      ),
-      [proteinColor, carbsColor, fatColor],
-    );
+    for (final label in macroLabels) {
+      expect(find.text(label), findsOneWidget);
+    }
     final macroBar = find.byKey(const ValueKey('home-pcf-bar'));
     final segments = find.descendant(
       of: macroBar,
