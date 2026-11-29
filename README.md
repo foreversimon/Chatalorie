@@ -23,7 +23,7 @@ Chatalorie 是一款本地优先的对话式健身与营养日志。用文字、
 ## 数据与隐私
 
 - **AI 请求**。记录草稿、历史查询和设置草稿需要模型支持 Chat Completions 工具调用，照片分析还需要图像输入支持。使用 AI 时，相关消息、附加照片及 AI 按需查询到的数据会发送给你配置的服务。API Key 保存在系统安全存储中，且不会包含在 JSON 备份里。
-- **离线语音**。Android 和 iOS 可在 **设置 → 离线语音** 下载约 241 MB 的模型。系统语音识别不可用时，应用会在设备上转写音频。检测到停说后，转写文本会作为聊天消息发送，AI 回复仍由你配置的服务处理。
+- **离线语音**。Android 和 iOS 可在 **设置 → 离线语音** 下载约 241 MB 的模型。应用优先使用国内镜像，单个文件下载或校验失败时会自动改用 Hugging Face。系统语音识别不可用时，应用会在设备上转写音频。检测到停说后，转写文本会作为聊天消息发送，AI 回复仍由你配置的服务处理。
 - **可选数据包**。食物和动作数据按需下载。Foundation Foods 食品数据采用 CC0，英文动作库采用 Unlicense。[USDA FoodData Central](https://fdc.nal.usda.gov/download-datasets/) · [Free Exercise DB](https://github.com/yuhonas/free-exercise-db)
 
 ## 本地开发

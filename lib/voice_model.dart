@@ -10,6 +10,7 @@ import 'language.dart';
 
 typedef VoiceModelFiles = ({String model, String tokens, String vad});
 
+const _mirrorHost = 'hf-mirror.net';
 const _senseVoice =
     'https://huggingface.co/csukuangfj/'
     'sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17';
@@ -81,6 +82,7 @@ class VoiceModel {
       BaseOptions(
         connectTimeout: const Duration(seconds: 15),
         receiveTimeout: const Duration(seconds: 45),
+        receiveDataWhenStatusError: false,
         headers: {HttpHeaders.acceptEncodingHeader: 'identity'},
       ),
     );
@@ -89,48 +91,62 @@ class VoiceModel {
         final target = File(path.join(dir.path, item.name));
         if (await target.exists()) continue;
         final pending = File('${target.path}.download');
-        try {
-          final response = await dio.get<ResponseBody>(
-            item.url,
-            options: Options(responseType: ResponseType.stream),
-            cancelToken: cancelToken,
-          );
-          final total = int.tryParse(
-            response.headers.value('content-length') ?? '',
-          );
-          var received = 0;
-          final sink = pending.openWrite();
+        final upstream = Uri.parse(item.url);
+        final showsProgress = item.name == 'model.int8.onnx';
+        for (final source in [upstream.replace(host: _mirrorHost), upstream]) {
+          if (cancelToken.isCancelled) throw cancelToken.cancelError!;
+          if (showsProgress) onProgress(null);
           try {
-            await for (final chunk in response.data!.stream) {
-              received += chunk.length;
-              if (cancelToken.isCancelled) throw cancelToken.cancelError!;
-              if (received > item.limit)
-                throw const FormatException(
-                  'Model file exceeds its size limit',
-                );
-              sink.add(chunk);
-              await sink.flush();
-              if (item.name == 'model.int8.onnx') {
-                onProgress(
-                  total == null || total <= 0
-                      ? null
-                      : (received * 100 ~/ total).clamp(0, 100) / 100,
-                );
+            final response = await dio.getUri<ResponseBody>(
+              source,
+              options: Options(responseType: ResponseType.stream),
+              cancelToken: cancelToken,
+            );
+            final total = int.tryParse(
+              response.headers.value('content-length') ?? '',
+            );
+            var received = 0;
+            final sink = pending.openWrite();
+            try {
+              await for (final chunk in response.data!.stream) {
+                received += chunk.length;
+                if (cancelToken.isCancelled) throw cancelToken.cancelError!;
+                if (received > item.limit) {
+                  throw const FormatException(
+                    'Model file exceeds its size limit',
+                  );
+                }
+                sink.add(chunk);
+                await sink.flush();
+                if (showsProgress) {
+                  onProgress(
+                    total == null || total <= 0
+                        ? null
+                        : (received * 100 ~/ total).clamp(0, 100) / 100,
+                  );
+                }
               }
+            } finally {
+              await sink.close();
+            }
+            final checksum = await sha256.bind(pending.openRead()).first;
+            if (received == 0 ||
+                (total != null && total != received) ||
+                checksum.toString() != item.checksum) {
+              throw const FormatException('Invalid model download');
+            }
+            if (cancelToken.isCancelled) throw cancelToken.cancelError!;
+            await pending.rename(target.path);
+            break;
+          } on Exception catch (error) {
+            if (source == upstream ||
+                cancelToken.isCancelled ||
+                error is FileSystemException) {
+              rethrow;
             }
           } finally {
-            await sink.close();
+            if (await pending.exists()) await pending.delete();
           }
-          final checksum = await sha256.bind(pending.openRead()).first;
-          if (received == 0 ||
-              (total != null && total != received) ||
-              checksum.toString() != item.checksum) {
-            throw const FormatException('Invalid model download');
-          }
-          if (cancelToken.isCancelled) throw cancelToken.cancelError!;
-          await pending.rename(target.path);
-        } finally {
-          if (await pending.exists()) await pending.delete();
         }
       }
     } finally {
