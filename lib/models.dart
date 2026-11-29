@@ -221,13 +221,20 @@ const presets = [
   Preset('custom', '自定义 · OpenAI 兼容', ''),
 ];
 
+enum ReasoningEffort { modelDefault, none, low, medium, high, max }
+
 class AiConfig {
-  const AiConfig(this.provider, this.url, this.model, this.key, this.tools);
+  const AiConfig(this.provider, this.url, this.model, this.key, this.tools,
+      {this.reasoningEffort = ReasoningEffort.modelDefault});
   final String provider;
   final String url;
   final String model;
   final String key;
   final bool tools;
+  final ReasoningEffort reasoningEffort;
+
+  bool get hasExplicitReasoning => reasoningEffort != ReasoningEffort.modelDefault &&
+      reasoningEffort != ReasoningEffort.none;
 
   static String normalizeUrl(String input) {
     final uri = Uri.tryParse(input.trim());

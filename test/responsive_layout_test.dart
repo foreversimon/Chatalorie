@@ -943,6 +943,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Base URL'), findsNothing);
       expect(find.byType(SwitchListTile), findsNothing);
+      expect(find.text('思考强度'), findsOneWidget);
+      await tester.tap(find.text('低'));
+      await tester.pumpAndSettle();
+      expect(find.text('中'), findsNothing);
+      await tester.tap(find.text('最高'));
+      await tester.pumpAndSettle();
+      expect(find.text('最高'), findsOneWidget);
       await tester.tap(find.text('DeepSeek'));
       await tester.pumpAndSettle();
       expect(find.text('OpenAI'), findsNothing);
@@ -952,6 +959,7 @@ void main() {
       await tester.tap(find.text('自定义 · OpenAI 兼容'));
       await tester.pumpAndSettle();
       expect(find.text('Base URL'), findsOneWidget);
+      expect(find.text('低'), findsOneWidget);
       expect(
         find.byWidgetPredicate(
           (widget) => widget is TextField && !widget.readOnly,
@@ -989,6 +997,7 @@ void main() {
       expect(find.text('自定义 · OpenAI 兼容'), findsOneWidget);
       expect(find.text('Base URL'), findsOneWidget);
       expect(find.text('https://api.openai.com/v1'), findsOneWidget);
+      expect(find.text('模型默认'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

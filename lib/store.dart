@@ -145,8 +145,9 @@ class JournalStore {
     final config = object(jsonDecode(raw));
     final key = await _secrets.read(key: config['credential'] as String);
     if (key == null) return null;
+    final effort = ReasoningEffort.values.where((value) => value.name == config['reasoningEffort']).firstOrNull;
     return AiConfig(config['provider'] as String, config['url'] as String, config['model'] as String,
-        key, true);
+        key, true, reasoningEffort: effort ?? ReasoningEffort.modelDefault);
   }
 
   Future<void> saveConfig(AiConfig config) async {
@@ -158,6 +159,7 @@ class JournalStore {
       await setSetting('ai', jsonEncode({
         'provider': config.provider, 'url': config.url, 'model': config.model,
         'tools': config.tools, 'credential': credential,
+        'reasoningEffort': config.reasoningEffort.name,
       }));
     } catch (_) {
       await _secrets.delete(key: credential);

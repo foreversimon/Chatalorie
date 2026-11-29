@@ -38,6 +38,15 @@ class AiApi {
     responseType: stream ? ResponseType.stream : ResponseType.json,
   );
 
+  Map<String, Object> _reasoningOptions(AiConfig config) => {
+    if (config.provider == 'deepseek')
+      'thinking': {'type': config.hasExplicitReasoning ? 'enabled' : 'disabled'},
+    if (config.provider == 'deepseek'
+        ? config.hasExplicitReasoning
+        : config.reasoningEffort != ReasoningEffort.modelDefault)
+      'reasoning_effort': config.reasoningEffort.name,
+  };
+
   Future<List<String>> models(AiConfig config) async {
     final response = await dio.get<Object>('${config.url}/models', options: _options(config));
     final payload = response.data is String ? jsonDecode(response.data as String) : response.data;
@@ -53,7 +62,7 @@ class AiApi {
         'model': config.model,
         'messages': [{'role': 'user', 'content': 'Reply with OK.'}],
         'stream': false,
-        if (config.provider == 'deepseek') 'thinking': {'type': 'disabled'},
+        ..._reasoningOptions(config),
       },
     );
     final data = response.data is String ? jsonDecode(response.data as String) : response.data;
@@ -73,7 +82,7 @@ class AiApi {
         'model': config.model, 'messages': messages, 'stream': true,
         if (includeUsage) 'stream_options': {'include_usage': true},
         if (config.tools && useTools) 'tools': [...recordTools, journalQueryTool, dataPackSearchTool, ...settingsTools],
-        if (config.provider == 'deepseek') 'thinking': {'type': 'disabled'},
+        ..._reasoningOptions(config),
       },
     );
     final includeUsage = !_noStreamUsage.contains(config.url);
@@ -94,9 +103,10 @@ class AiApi {
 }
 
 class AiReply {
-  const AiReply(this.text, this.toolCalls);
+  const AiReply(this.text, this.toolCalls, {this.reasoningContent});
   final String text;
   final List<AiToolCall> toolCalls;
+  final String? reasoningContent;
 
   List<Map<String, dynamic>> get calls => [
     for (final call in toolCalls)
@@ -141,6 +151,7 @@ Future<AiReply> _readReply(Stream<List<int>> bytes, void Function(String) onText
   final fragments = <String>[];
   final calls = <int, _FunctionCall>{};
   final text = StringBuffer();
+  final reasoning = StringBuffer();
   var complete = false;
   String? finishReason;
 
@@ -164,6 +175,9 @@ Future<AiReply> _readReply(Stream<List<int>> bytes, void Function(String) onText
     if (reason is String) finishReason = reason;
     final delta = choice['delta'];
     if (delta is! Map) return;
+    if (delta['reasoning_content'] case final String content) {
+      reasoning.write(content);
+    }
     final content = delta['content'];
     if (content is String && content.isNotEmpty) {
       text.write(content);
@@ -210,7 +224,8 @@ Future<AiReply> _readReply(Stream<List<int>> bytes, void Function(String) onText
     ));
   }
   if (text.isEmpty && proposals.isEmpty) throw const FormatException('模型没有返回文字或记录草稿');
-  return AiReply(text.toString(), proposals);
+  return AiReply(text.toString(), proposals,
+      reasoningContent: reasoning.isEmpty ? null : reasoning.toString());
 }
 
 String apiError(Object error) {

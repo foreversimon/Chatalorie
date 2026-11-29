@@ -271,6 +271,34 @@ void main() {
     },
   );
 
+  test('DeepSeek thinking replays reasoning for the tool follow-up', () async {
+    final api = _AgentApi(firstReply: const AiReply('', [
+      AiToolCall('lookup-1', 'query_journal', '{"start_day":"2026-11-25"}'),
+    ], reasoningContent: '需要查询日记。'));
+    await runAgentTurn(
+      api: api,
+      store: _AgentStore(),
+      journal: Journal(entries: [meal], messages: const [
+        Message('user', 'user', '记早餐', thread: 'test'),
+        Message('reply', 'assistant', '早餐是燕麦。', thread: 'test'),
+      ]),
+      config: const AiConfig('deepseek', 'https://example.invalid', 'model', 'key', true,
+          reasoningEffort: ReasoningEffort.low),
+      thread: 'test',
+      day: '2026-11-26',
+      text: '昨天早餐吃了什么？',
+      token: CancelToken(),
+      onText: (_) {},
+    );
+    expect(api.requests.first.any((message) => message['role'] == 'assistant'), isFalse);
+    expect(api.requests.first.any((message) =>
+        message['role'] == 'system' && (message['content'] as String).contains('早餐是燕麦。')),
+        isTrue);
+    final toolRequest = api.requests.last;
+    expect(toolRequest[toolRequest.length - 2]['reasoning_content'], '需要查询日记。');
+    expect(toolRequest.last['tool_call_id'], 'lookup-1');
+  });
+
   test(
     'large histories are compacted in stages, preserve recent turns and reuse checkpoints',
     () async {

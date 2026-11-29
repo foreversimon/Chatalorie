@@ -28,6 +28,8 @@ class _ConfigFormState extends ConsumerState<ConfigForm> {
     text: _provider == 'custom' ? widget.existing?.url ?? '' : '',
   );
   late final _model = TextEditingController(text: widget.existing?.model ?? '');
+  late ReasoningEffort _reasoningEffort =
+      widget.existing?.reasoningEffort ?? ReasoningEffort.low;
   List<String> _models = [];
   bool _busy = false;
   bool _tested = false;
@@ -49,6 +51,7 @@ class _ConfigFormState extends ConsumerState<ConfigForm> {
       _key.text = existing.key;
       _url.text = _provider == 'custom' ? existing.url : '';
       _model.text = existing.model;
+      _reasoningEffort = existing.reasoningEffort;
     }
   }
 
@@ -68,8 +71,23 @@ class _ConfigFormState extends ConsumerState<ConfigForm> {
     final model = needsModel
         ? requiredText(_model.text, '模型 ID', max: 240)
         : _model.text.trim();
-    return AiConfig(_provider, url, model, key, true);
+    return AiConfig(
+      _provider,
+      url,
+      model,
+      key,
+      true,
+      reasoningEffort: _selectedReasoningEffort,
+    );
   }
+
+  ReasoningEffort get _selectedReasoningEffort => _provider == 'deepseek'
+      ? switch (_reasoningEffort) {
+          ReasoningEffort.modelDefault => ReasoningEffort.none,
+          ReasoningEffort.medium => ReasoningEffort.high,
+          _ => _reasoningEffort,
+        }
+      : _reasoningEffort;
 
   Future<void> _run(String action) async {
     if (_busy) return;
@@ -199,6 +217,7 @@ class _ConfigFormState extends ConsumerState<ConfigForm> {
                   _invalidateModels();
                   setState(() {
                     _provider = value;
+                    _reasoningEffort = ReasoningEffort.low;
                     _key.clear();
                     _model.clear();
                   });
@@ -300,6 +319,51 @@ class _ConfigFormState extends ConsumerState<ConfigForm> {
           ),
         ),
       ),
+      const SizedBox(height: 12),
+      FloatingField(
+        child: DropdownButtonFormField<ReasoningEffort>(
+          key: ValueKey((_provider, _selectedReasoningEffort)),
+          initialValue: _selectedReasoningEffort,
+          decoration: const InputDecoration(label: AppText('思考强度')),
+          isExpanded: true,
+          items: [
+            for (final effort in ReasoningEffort.values)
+              if (_provider != 'deepseek' ||
+                  effort != ReasoningEffort.modelDefault &&
+                      effort != ReasoningEffort.medium)
+                DropdownMenuItem(
+                  value: effort,
+                  child: AppText(switch (effort) {
+                    ReasoningEffort.modelDefault => '模型默认',
+                    ReasoningEffort.none => '关闭思考',
+                    ReasoningEffort.low => '低',
+                    ReasoningEffort.medium => '中',
+                    ReasoningEffort.high => '高',
+                    ReasoningEffort.max => '最高',
+                  }),
+                ),
+          ],
+          onChanged: _busy
+              ? null
+              : (value) {
+                  if (value == null || value == _selectedReasoningEffort) return;
+                  setState(() {
+                    _reasoningEffort = value;
+                    _startedEditing = true;
+                    _tested = false;
+                    _status = null;
+                  });
+                },
+        ),
+      ),
+      if (_provider == 'custom')
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: AppText(
+            '可用强度取决于模型。若接口拒绝请求，可选「模型默认」。',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: muted),
+          ),
+        ),
       if (_status != null)
         Padding(
           padding: const EdgeInsets.only(top: 10),

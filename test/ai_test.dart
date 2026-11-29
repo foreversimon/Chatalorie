@@ -1,6 +1,8 @@
 import 'dart:convert';
 
 import 'package:chatalorie/ai.dart';
+import 'package:chatalorie/models.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 String _event(Map<String, Object?> data) => 'data: ${jsonEncode(data)}\n\n';
@@ -18,6 +20,57 @@ Stream<List<int>> _bytes(String stream) => Stream.fromIterable(
 );
 
 void main() {
+  test('chat and connection test use the configured reasoning effort', () async {
+    final requests = <Map<String, dynamic>>[];
+    final dio = Dio()..interceptors.add(InterceptorsWrapper(
+      onRequest: (options, handler) {
+        requests.add(options.data as Map<String, dynamic>);
+        handler.resolve(Response(
+          requestOptions: options,
+          data: options.responseType == ResponseType.stream
+              ? ResponseBody.fromString(_delta({'content': 'OK'}, reason: 'stop'), 200)
+              : {'choices': [{}]},
+        ));
+      },
+    ));
+    final api = AiApi(dio);
+    final presets = [
+      const AiConfig('deepseek', 'https://example.invalid', 'model', 'key', true),
+      const AiConfig('deepseek', 'https://example.invalid', 'model', 'key', true,
+          reasoningEffort: ReasoningEffort.max),
+      const AiConfig('custom', 'https://example.invalid', 'model', 'key', true),
+      const AiConfig('custom', 'https://example.invalid', 'model', 'key', true,
+          reasoningEffort: ReasoningEffort.medium),
+    ];
+    for (final config in presets) {
+      await api.test(config);
+      await api.chat(config, [], CancelToken(), (_) {});
+    }
+    for (final offset in [0, 1]) {
+      expect(requests[offset]['thinking'], {'type': 'disabled'});
+      expect(requests[offset], isNot(contains('reasoning_effort')));
+      expect(requests[offset + 2]['thinking'], {'type': 'enabled'});
+      expect(requests[offset + 2]['reasoning_effort'], 'max');
+      expect(requests[offset + 4], isNot(contains('thinking')));
+      expect(requests[offset + 4], isNot(contains('reasoning_effort')));
+      expect(requests[offset + 6], isNot(contains('thinking')));
+      expect(requests[offset + 6]['reasoning_effort'], 'medium');
+    }
+  });
+
+  test('keeps streamed reasoning separate from visible text', () async {
+    final stream = [
+      _delta({'reasoning_content': '准备'}),
+      _delta({'reasoning_content': '查询'}),
+      _delta({'content': '回复'}, reason: 'stop'),
+    ].join();
+    final emitted = <String>[];
+    final reply = await readReply(_bytes(stream), emitted.add);
+    expect(reply.reasoningContent, '准备查询');
+    expect(emitted, ['回复']);
+    expect(reply.text, '回复');
+  });
+
   test('decodes UTF-8 split across packets and joins interleaved function arguments', () async {
     final chunks = _delta({'content': '准备记录'}) +
         _delta({'tool_calls': [
