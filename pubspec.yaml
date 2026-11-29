@@ -1,7 +1,7 @@
 name: chatalorie
 description: A local-first, chat-based nutrition and training journal.
 publish_to: none
-version: 0.2.3+5
+version: 0.2.4+6
 environment:
   sdk: ^3.12.0
   flutter: '>=3.50.0'
@@ -24,6 +24,7 @@ dependencies:
   archive: ^4.0.7
   crypto: ^3.0.7
   sherpa_onnx: 2.0.3
+  url_launcher: ^6.3.3
 dev_dependencies:
   flutter_test:
     sdk: flutter

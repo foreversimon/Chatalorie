@@ -2,10 +2,12 @@ import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'ai.dart';
 import 'chat_voice.dart';
@@ -18,8 +20,12 @@ import 'store.dart';
 import 'style.dart';
 import 'voice_model.dart';
 
+final _repositoryUri = Uri.parse('https://github.com/foreversimon/Chatalorie');
+
 class SettingsPage extends ConsumerStatefulWidget {
-  const SettingsPage({super.key});
+  const SettingsPage({super.key, this.openUrl});
+
+  final Future<bool> Function(Uri url)? openUrl;
 
   @override
   ConsumerState<SettingsPage> createState() => _SettingsPageState();
@@ -147,16 +153,67 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         const SizedBox(height: 14),
         Surface(
           padding: EdgeInsets.zero,
-          child: ListTile(
-            leading: Icon(Icons.description_outlined, size: 19, color: muted.withValues(alpha: 0.9)),
-            title: const AppText('开源许可'),
-            trailing: Icon(Icons.chevron_right_rounded, size: 18, color: muted.withValues(alpha: 0.45)),
-            onTap: () =>
-                showLicensePage(context: context, applicationName: 'Chatalorie'),
+          child: Column(
+            children: [
+              ListTile(
+                leading: _GitHubIcon(
+                  size: 19,
+                  color: muted.withValues(alpha: 0.9),
+                ),
+                title: const AppText('GitHub 仓库'),
+                trailing: Icon(
+                  Icons.open_in_new_rounded,
+                  size: 17,
+                  color: muted.withValues(alpha: 0.45),
+                ),
+                onTap: () => _openExternalUrl(_repositoryUri),
+                onLongPress: () => _copyUrl(_repositoryUri),
+              ),
+              const Divider(height: 1, indent: 52, color: border),
+              ListTile(
+                leading: Icon(
+                  Icons.description_outlined,
+                  size: 19,
+                  color: muted.withValues(alpha: 0.9),
+                ),
+                title: const AppText('开源许可'),
+                trailing: Icon(
+                  Icons.chevron_right_rounded,
+                  size: 18,
+                  color: muted.withValues(alpha: 0.45),
+                ),
+                onTap: () => showLicensePage(
+                  context: context,
+                  applicationName: 'Chatalorie',
+                ),
+              ),
+            ],
           ),
         ),
       ],
     );
+  }
+
+  Future<void> _openExternalUrl(Uri url) async {
+    var opened = false;
+    try {
+      final launcher =
+          widget.openUrl ??
+          (uri) => launchUrl(uri, mode: LaunchMode.externalApplication);
+      opened = await launcher(url);
+    } catch (_) {
+      opened = false;
+    }
+    if (opened || !mounted) return;
+    await _copyUrl(url, message: '无法打开浏览器，已复制链接');
+  }
+
+  Future<void> _copyUrl(Uri url, {String message = '已复制链接'}) async {
+    await Clipboard.setData(ClipboardData(text: url.toString()));
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: AppText(message)));
   }
 
   Future<void> _import() async {
@@ -211,6 +268,70 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       }
     }
   }
+}
+
+class _GitHubIcon extends StatelessWidget {
+  const _GitHubIcon({required this.size, required this.color});
+
+  final double size;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+    dimension: size,
+    child: CustomPaint(painter: _GitHubIconPainter(color)),
+  );
+}
+
+class _GitHubIconPainter extends CustomPainter {
+  const _GitHubIconPainter(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.save();
+    canvas.scale(size.width / 24, size.height / 24);
+    final path = Path()
+      ..moveTo(12, 0.297)
+      ..cubicTo(5.37, 0.297, 0, 5.67, 0, 12.297)
+      ..cubicTo(0, 17.6, 3.438, 22.097, 8.205, 23.682)
+      ..cubicTo(8.805, 23.795, 9.025, 23.424, 9.025, 23.105)
+      ..cubicTo(9.025, 22.82, 9.015, 22.065, 9.01, 21.065)
+      ..cubicTo(5.672, 21.789, 4.968, 19.455, 4.968, 19.455)
+      ..cubicTo(4.422, 18.07, 3.633, 17.7, 3.633, 17.7)
+      ..cubicTo(2.546, 16.956, 3.717, 16.971, 3.717, 16.971)
+      ..cubicTo(4.922, 17.055, 5.555, 18.207, 5.555, 18.207)
+      ..cubicTo(6.625, 20.042, 8.364, 19.512, 9.05, 19.205)
+      ..cubicTo(9.158, 18.429, 9.467, 17.9, 9.81, 17.6)
+      ..cubicTo(7.145, 17.3, 4.344, 16.268, 4.344, 11.67)
+      ..cubicTo(4.344, 10.36, 4.809, 9.29, 5.579, 8.45)
+      ..cubicTo(5.444, 8.147, 5.039, 6.927, 5.684, 5.274)
+      ..cubicTo(5.684, 5.274, 6.689, 4.952, 8.984, 6.504)
+      ..cubicTo(9.944, 6.237, 10.964, 6.105, 11.984, 6.099)
+      ..cubicTo(13.004, 6.105, 14.024, 6.237, 14.984, 6.504)
+      ..cubicTo(17.264, 4.952, 18.269, 5.274, 18.269, 5.274)
+      ..cubicTo(18.914, 6.927, 18.509, 8.147, 18.389, 8.45)
+      ..cubicTo(19.154, 9.29, 19.619, 10.36, 19.619, 11.67)
+      ..cubicTo(19.619, 16.28, 16.814, 17.295, 14.144, 17.59)
+      ..cubicTo(14.564, 17.95, 14.954, 18.686, 14.954, 19.81)
+      ..cubicTo(14.954, 21.416, 14.939, 22.706, 14.939, 23.096)
+      ..cubicTo(14.939, 23.411, 15.149, 23.786, 15.764, 23.666)
+      ..cubicTo(20.565, 22.092, 24, 17.592, 24, 12.297)
+      ..cubicTo(24, 5.67, 18.627, 0.297, 12, 0.297)
+      ..close();
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.fill,
+    );
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_GitHubIconPainter oldDelegate) =>
+      oldDelegate.color != color;
 }
 
 class PacksPage extends ConsumerStatefulWidget {

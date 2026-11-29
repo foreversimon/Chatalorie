@@ -171,6 +171,9 @@ const _english = <String, String>{
   '语言': 'Language',
   '本地备份': 'Local backup',
   '开源许可': 'Open-source licenses',
+  'GitHub 仓库': 'GitHub repository',
+  '已复制链接': 'Link copied',
+  '无法打开浏览器，已复制链接': 'Could not open browser; link copied',
   '导出 JSON': 'Export JSON',
   '导入 JSON': 'Import JSON',
   '导入备份': 'Import backup',
@@ -507,6 +510,9 @@ String _englishDynamic(String value) {
 const _traditional = <String, String>{
   '离线语音': '離線語音',
   '开源许可': '開源授權',
+  'GitHub 仓库': 'GitHub 倉庫',
+  '已复制链接': '已複製連結',
+  '无法打开浏览器，已复制链接': '無法開啟瀏覽器，已複製連結',
   '离线模型已安装': '離線模型已安裝',
   '下载约 241 MB。安装后，系统语音不可用时将自动使用手机转写。':
       '下載約 241 MB。安裝後，系統語音無法使用時將自動使用手機轉寫。',

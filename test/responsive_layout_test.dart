@@ -1310,6 +1310,71 @@ void main() {
     expect(find.text('这段时间还没有用量'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('settings page opens GitHub repository link', (tester) async {
+    final opened = <Uri>[];
+    var shouldOpen = true;
+    String? copiedText;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copiedText = (call.arguments as Map)['text'] as String?;
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          configProvider.overrideWith((ref) async => null),
+          languageProvider.overrideWith((ref) async => AppLanguage.simplified),
+        ],
+        child: MaterialApp(
+          theme: appTheme(),
+          home: Scaffold(
+            body: SettingsPage(
+              openUrl: (uri) async {
+                opened.add(uri);
+                return shouldOpen;
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final repoTile = find.text('GitHub 仓库');
+    await tester.scrollUntilVisible(
+      repoTile,
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+
+    expect(repoTile, findsOneWidget);
+
+    await tester.tap(repoTile);
+    await tester.pumpAndSettle();
+
+    expect(opened, [Uri.parse('https://github.com/foreversimon/Chatalorie')]);
+
+    shouldOpen = false;
+    await tester.tap(repoTile);
+    await tester.pumpAndSettle();
+
+    expect(copiedText, 'https://github.com/foreversimon/Chatalorie');
+    expect(find.text('无法打开浏览器，已复制链接'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }
 
 class _UsageStore extends JournalStore {
